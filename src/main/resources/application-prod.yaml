@@ -1,0 +1,6 @@
+spring:
+  application:
+    name: salesbackend
+
+server:
+  port: ${SALES_PORT}

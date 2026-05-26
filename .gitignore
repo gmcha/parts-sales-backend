@@ -38,3 +38,5 @@ out/
 
 application.yaml
 .env
+src/main/resources/application-local.yaml
+.DS_STORE

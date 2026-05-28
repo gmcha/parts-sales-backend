@@ -51,7 +51,6 @@ public class SalesOrder extends BaseTime {
     @Builder.Default
     private BigInteger totalAmount = BigInteger.ZERO;
 
-    @Lob
     @Column(columnDefinition = "TEXT")
     private String note;
 }

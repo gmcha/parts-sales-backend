@@ -4,14 +4,15 @@ import com.pkm.salesbackend.global.common.BaseTime;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.math.BigInteger;
 import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "sales_order")
-@Getter @Setter
-@NoArgsConstructor
-@AllArgsConstructor
+@Getter
 @Builder
+@NoArgsConstructor(access = AccessLevel.PROTECTED) // JPA 스펙도 만족(상속 가능)시키면서, 외부 패키지에서의 무분별한 new 호출도 완벽히 차단
+@AllArgsConstructor // @Builder 사용을 위해 모든 필드를 가지는 생성자 자동 생성
 public class SalesOrder extends BaseTime {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -28,41 +29,29 @@ public class SalesOrder extends BaseTime {
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
-    private Status status;
+    @Builder.Default // 빌더 호출 시 기본값 지정 (누락 시 null 방지)
+    private Status status = Status.REQUESTED;
 
-    @Column(nullable = false)
+    @Column(name = "requested_at")
     private LocalDateTime requestedAt;
 
-    @Column
-    private LocalDateTime approvedAt;
-
-    @Column
+    @Column(name = "shipped_at")
     private LocalDateTime shippedAt;
 
-    @Column
+    @Column(name = "delivered_at")
     private LocalDateTime deliveredAt;
 
-    @Column(nullable = false)
+    @Column(name = "requested_by")
     private String requestedBy;
 
-    @Column
+    @Column(name = "approved_by")
     private String approvedBy;
 
-    @Column
-    private String shippedBy;
-
-    @Column
-    private String deliveryCheckedBy;
-
-    @Column(nullable = false)
+    @Column(name = "total_amount", nullable = false)
     @Builder.Default
-    private Long totalAmount = 0L; // default 0 반영
+    private BigInteger totalAmount = BigInteger.ZERO;
 
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
-    @Builder.Default
-    private Urgency urgency = Urgency.NORMAL; // default 'NORMAL' 반영
-
+    @Lob
     @Column(columnDefinition = "TEXT")
     private String note;
 }

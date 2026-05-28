@@ -3,8 +3,9 @@ package com.pkm.salesbackend.domain.salesorder.domain;
 public enum Status {
     DRAFT,
     REQUESTED,
-    CANCELED,
-    SHIPPED,
+    APPROVED,
     REJECTED,
-    RECEIVED,
+    SHIPPED,
+    DELIVERED,
+    CANCELED
 }

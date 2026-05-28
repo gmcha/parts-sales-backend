@@ -6,10 +6,9 @@ import com.pkm.salesbackend.domain.salesorder.service.SalesOrderService;
 import com.pkm.salesbackend.global.common.ApiResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 @RestController
 @RequiredArgsConstructor
@@ -17,10 +16,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class SalesOrderController {
     private final SalesOrderService salesOrderService;
 
-    @PostMapping
-    public ResponseEntity<ApiResponse<SalesOrderResponse>> createSalesOrder(@RequestBody SalesOrderRequest request) {
-        SalesOrderResponse data = salesOrderService.createSalesOrder(request);
+//    @PostMapping
+//    public ResponseEntity<ApiResponse<SalesOrderResponse>> createSalesOrder(@RequestBody SalesOrderRequest request) {
+//        SalesOrderResponse data = salesOrderService.createSalesOrder(request);
+//
+//        return ResponseEntity.ok(ApiResponse.success("생성 성공", data));
+//    }
 
-        return ResponseEntity.ok(ApiResponse.success("생성 성공", data));
+    @GetMapping
+    public ResponseEntity<ApiResponse<List<SalesOrderResponse>>> getSalesOrderList(){
+        List<SalesOrderResponse> data = salesOrderService.getSalesOrder();
+
+        return ResponseEntity.ok(ApiResponse.success("전체 조회 성공", data));
     }
 }

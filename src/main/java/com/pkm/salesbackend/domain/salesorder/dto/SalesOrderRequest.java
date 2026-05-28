@@ -1,7 +1,6 @@
 package com.pkm.salesbackend.domain.salesorder.dto;
 
 import com.pkm.salesbackend.domain.salesorder.domain.Status;
-import com.pkm.salesbackend.domain.salesorder.domain.Urgency;
 
 import java.time.LocalDateTime;
 

@@ -2,10 +2,9 @@ spring:
   application:
     name: salesbackend
 
-  spring:
-    sql:
-      init:
-        mode: always                          # 외부 DB(Postgres)에 data.sql 강제 실행
+  sql:
+    init:
+      mode: always                          # 외부 DB(Postgres)에 data.sql 강제 실행
 
   jpa:
     defer-datasource-initialization: true   # 스키마 생성 → data.sql 순서 보장

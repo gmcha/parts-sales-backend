@@ -1,9 +1,7 @@
 package com.pkm.salesbackend.domain.salesorder.dto;
 
 import com.pkm.salesbackend.domain.salesorder.domain.Status;
-import com.pkm.salesbackend.domain.salesorder.domain.Urgency;
 import lombok.Builder;
-import lombok.Getter;
 
 import java.time.LocalDateTime;
 

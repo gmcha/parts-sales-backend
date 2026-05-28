@@ -25,7 +25,7 @@ public class SalesOrderController {
 
     @GetMapping
     public ResponseEntity<ApiResponse<List<SalesOrderResponse>>> getSalesOrderList(){
-        List<SalesOrderResponse> data = salesOrderService.getSalesOrder();
+        List<SalesOrderResponse> data = salesOrderService.getSalesOrderList();
 
         return ResponseEntity.ok(ApiResponse.success("전체 조회 성공", data));
     }

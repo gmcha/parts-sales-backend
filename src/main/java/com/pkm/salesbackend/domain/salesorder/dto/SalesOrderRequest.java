@@ -17,7 +17,7 @@ public record SalesOrderRequest(
 
         String requestedBy,
 
-        Long totalAmount,
+        Long totalAmount
 
-        Urgency urgency
+//        Urgency urgency
 ) {}

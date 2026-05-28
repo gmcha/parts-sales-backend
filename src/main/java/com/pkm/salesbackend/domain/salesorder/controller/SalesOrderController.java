@@ -1,6 +1,5 @@
 package com.pkm.salesbackend.domain.salesorder.controller;
 
-import com.pkm.salesbackend.domain.salesorder.dto.SalesOrderRequest;
 import com.pkm.salesbackend.domain.salesorder.dto.SalesOrderResponse;
 import com.pkm.salesbackend.domain.salesorder.service.SalesOrderService;
 import com.pkm.salesbackend.global.common.ApiResponse;
@@ -15,13 +14,6 @@ import java.util.List;
 @RequestMapping("/salesorders")
 public class SalesOrderController {
     private final SalesOrderService salesOrderService;
-
-//    @PostMapping
-//    public ResponseEntity<ApiResponse<SalesOrderResponse>> createSalesOrder(@RequestBody SalesOrderRequest request) {
-//        SalesOrderResponse data = salesOrderService.createSalesOrder(request);
-//
-//        return ResponseEntity.ok(ApiResponse.success("생성 성공", data));
-//    }
 
     @GetMapping
     public ResponseEntity<ApiResponse<List<SalesOrderResponse>>> getSalesOrderList(){

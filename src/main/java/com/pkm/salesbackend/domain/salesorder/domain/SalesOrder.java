@@ -32,22 +32,17 @@ public class SalesOrder extends BaseTime {
     @Builder.Default // 빌더 호출 시 기본값 지정 (누락 시 null 방지)
     private Status status = Status.REQUESTED;
 
-    @Column(name = "requested_at")
     private LocalDateTime requestedAt;
 
-    @Column(name = "shipped_at")
     private LocalDateTime shippedAt;
 
-    @Column(name = "delivered_at")
     private LocalDateTime deliveredAt;
 
-    @Column(name = "requested_by")
     private String requestedBy;
 
-    @Column(name = "approved_by")
     private String approvedBy;
 
-    @Column(name = "total_amount", nullable = false)
+    @Column(nullable = false)
     @Builder.Default
     private BigInteger totalAmount = BigInteger.ZERO;
 

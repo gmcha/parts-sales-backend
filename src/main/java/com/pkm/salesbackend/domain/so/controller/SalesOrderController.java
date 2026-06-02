@@ -1,7 +1,7 @@
-package com.pkm.salesbackend.domain.salesorder.controller;
+package com.pkm.salesbackend.domain.so.controller;
 
-import com.pkm.salesbackend.domain.salesorder.dto.SalesOrderResponse;
-import com.pkm.salesbackend.domain.salesorder.service.SalesOrderService;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
+import com.pkm.salesbackend.domain.so.service.SalesOrderService;
 import com.pkm.salesbackend.global.common.ApiResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;

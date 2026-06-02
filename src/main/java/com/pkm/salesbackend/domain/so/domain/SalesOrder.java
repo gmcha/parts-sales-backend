@@ -1,4 +1,4 @@
-package com.pkm.salesbackend.domain.salesorder.domain;
+package com.pkm.salesbackend.domain.so.domain;
 
 import com.pkm.salesbackend.global.common.BaseTime;
 import jakarta.persistence.*;

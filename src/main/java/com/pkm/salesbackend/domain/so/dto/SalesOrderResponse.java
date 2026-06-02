@@ -1,7 +1,7 @@
-package com.pkm.salesbackend.domain.salesorder.dto;
+package com.pkm.salesbackend.domain.so.dto;
 
-import com.pkm.salesbackend.domain.salesorder.domain.SalesOrder;
-import com.pkm.salesbackend.domain.salesorder.domain.Status;
+import com.pkm.salesbackend.domain.so.domain.SalesOrder;
+import com.pkm.salesbackend.domain.so.domain.Status;
 import lombok.Builder;
 
 import java.math.BigInteger;

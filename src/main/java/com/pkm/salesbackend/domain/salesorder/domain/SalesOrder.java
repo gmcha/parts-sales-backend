@@ -11,7 +11,7 @@ import java.time.LocalDateTime;
 @Table(name = "sales_order")
 @Getter
 @Builder
-@NoArgsConstructor(access = AccessLevel.PROTECTED) // JPA 스펙도 만족(상속 가능)시키면서, 외부 패키지에서의 무분별한 new 호출도 완벽히 차단
+@NoArgsConstructor(access = AccessLevel.PROTECTED) // JPA 스펙도 만족시키면서, 외부 패키지에서의 무분별한 new 호출도 완벽히 차단
 @AllArgsConstructor // @Builder 사용을 위해 모든 필드를 가지는 생성자 자동 생성
 public class SalesOrder extends BaseTime {
     @Id

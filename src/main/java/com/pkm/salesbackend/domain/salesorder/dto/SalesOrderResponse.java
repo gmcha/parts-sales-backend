@@ -6,6 +6,7 @@ import lombok.Builder;
 
 import java.math.BigInteger;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 
 @Builder
 //@JsonInclude(JsonInclude.Include.NON_NULL) // 값이 null인 필드는 JSON 응답 결과에서 자동으로 제외함
@@ -22,8 +23,8 @@ public record SalesOrderResponse(
         String approvedBy,
         BigInteger totalAmount,
         String note,
-        LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        OffsetDateTime createdAt,
+        OffsetDateTime updatedAt
 ) {
     // 💡 Entity 객체를 DTO로 안전하고 편리하게 변환하기 위한 정적 팩토리 메서드 추가
     public static SalesOrderResponse from(SalesOrder entity) {

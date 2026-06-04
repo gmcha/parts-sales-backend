@@ -1,0 +1,4 @@
+include:
+  - project: 'HAE_SW_SCH_4th_Project/Infra'
+    file: '/templates/.gitlab-ci.spring.yml'
+    ref: main

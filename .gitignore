@@ -40,3 +40,7 @@ application.yaml
 .env
 src/main/resources/application-local.yaml
 .DS_STORE
+
+# 비밀번호가 포함된 설정 파일은 깃에 올리지 않음
+application-secret*.yaml
+application-secret*.yml

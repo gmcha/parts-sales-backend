@@ -23,7 +23,7 @@ public class SalesOrder extends BaseTime {
     @Column(nullable = false)
     private String fromWarehouseCode;
 
-    @Column(nullable = false)
+//    @Column(nullable = false)
     private String fromWarehouseName;
 
     private String toWarehouseCode;

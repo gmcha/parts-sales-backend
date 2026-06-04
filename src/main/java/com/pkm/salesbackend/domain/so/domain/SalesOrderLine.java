@@ -33,7 +33,7 @@ public class SalesOrderLine extends BaseTime {
     @Column(nullable = false)
     private Integer unitPriceSnapshot;
 
-    @Column(nullable = false)
+//    @Column(nullable = false)
     private String unitSnapshot;
 
     @Column(nullable = false)

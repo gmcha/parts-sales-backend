@@ -21,7 +21,7 @@ public record SalesOrderResponse(
         LocalDateTime shippedAt,
         LocalDateTime deliveredAt,
         String approvedBy,
-        BigInteger totalAmount,
+        Long totalAmount,
         String note,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt

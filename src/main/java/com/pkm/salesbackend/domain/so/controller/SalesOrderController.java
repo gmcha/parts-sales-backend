@@ -11,11 +11,11 @@ import java.util.List;
 
 @RestController
 @RequiredArgsConstructor
-@RequestMapping("/salesorders")
+//@RequestMapping("/salesorders")
 public class SalesOrderController {
     private final SalesOrderService salesOrderService;
 
-    @GetMapping
+    @GetMapping("/salesorders")
     public ResponseEntity<ApiResponse<List<SalesOrderResponse>>> getSalesOrderList(){
         List<SalesOrderResponse> data = salesOrderService.getSalesOrderList();
 

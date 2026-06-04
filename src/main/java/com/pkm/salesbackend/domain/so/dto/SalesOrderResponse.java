@@ -1,32 +1,36 @@
-package com.pkm.salesbackend.domain.salesorder.dto;
+package com.pkm.salesbackend.domain.so.dto;
 
-import com.pkm.salesbackend.domain.salesorder.domain.SalesOrder;
-import com.pkm.salesbackend.domain.salesorder.domain.Status;
+import com.pkm.salesbackend.domain.so.domain.RejectCause;
+import com.pkm.salesbackend.domain.so.domain.SalesOrder;
+import com.pkm.salesbackend.domain.so.domain.Status;
 import lombok.Builder;
 
-import java.math.BigInteger;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 
 @Builder
-//@JsonInclude(JsonInclude.Include.NON_NULL) // 값이 null인 필드는 JSON 응답 결과에서 자동으로 제외함
 public record SalesOrderResponse(
         Long id,
         String soNumber,
         String fromWarehouseCode,
+        String fromWarehouseName,
         String toWarehouseCode,
+        String toWarehouseName,
         Status status,
         LocalDateTime requestedAt,
         String requestedBy,
+        String requestedName,
         LocalDateTime shippedAt,
         LocalDateTime deliveredAt,
         String approvedBy,
-        BigInteger totalAmount,
+        String approvedName,
+        Long totalAmount,
         String note,
+        RejectCause rejectCause,
+        String rejectNote,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt
 ) {
-    // 💡 Entity 객체를 DTO로 안전하고 편리하게 변환하기 위한 정적 팩토리 메서드 추가
     public static SalesOrderResponse from(SalesOrder entity) {
         if (entity == null) return null;
 
@@ -34,15 +38,21 @@ public record SalesOrderResponse(
                 .id(entity.getId())
                 .soNumber(entity.getSoNumber())
                 .fromWarehouseCode(entity.getFromWarehouseCode())
+                .fromWarehouseName(entity.getFromWarehouseName())
                 .toWarehouseCode(entity.getToWarehouseCode())
+                .toWarehouseName(entity.getToWarehouseName())
                 .status(entity.getStatus())
                 .requestedAt(entity.getRequestedAt())
                 .requestedBy(entity.getRequestedBy())
+                .requestedName(entity.getRequestedName())
                 .shippedAt(entity.getShippedAt())
                 .deliveredAt(entity.getDeliveredAt())
                 .approvedBy(entity.getApprovedBy())
+                .approvedName(entity.getApprovedName())
                 .totalAmount(entity.getTotalAmount())
                 .note(entity.getNote())
+                .rejectCause(entity.getRejectCause())
+                .rejectNote(entity.getRejectNote())
                 .createdAt(entity.getCreatedAt())
                 .updatedAt(entity.getUpdatedAt())
                 .build();

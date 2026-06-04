@@ -1,0 +1,83 @@
+package com.pkm.salesbackend.global.exception;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ProblemDetail;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+
+import java.time.Clock;
+import java.time.OffsetDateTime;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+@Slf4j
+@RequiredArgsConstructor
+@RestControllerAdvice
+public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
+
+    private final Clock clock;
+
+    @Override
+    protected org.springframework.http.ResponseEntity<Object> handleExceptionInternal(
+            Exception ex, Object body, HttpHeaders headers,
+            HttpStatusCode statusCode, WebRequest request) {
+
+        org.springframework.http.ResponseEntity<Object> response =
+                super.handleExceptionInternal(ex, body, headers, statusCode, request);
+
+        if (response != null && response.getBody() instanceof ProblemDetail problem) {
+            Map<String, Object> props = problem.getProperties();
+            if (props == null || !props.containsKey("code")) {
+                problem.setProperty("code", defaultCode(statusCode));
+            }
+            problem.setProperty("timestamp", OffsetDateTime.now(clock));
+        }
+        return response;
+    }
+
+    @Override
+    protected org.springframework.http.ResponseEntity<Object> handleMethodArgumentNotValid(
+            MethodArgumentNotValidException ex, HttpHeaders headers,
+            HttpStatusCode status, WebRequest request) {
+
+        String detail = ex.getBindingResult().getAllErrors().stream()
+                .map(e -> (e instanceof FieldError fe ? fe.getField() : e.getObjectName())
+                        + ": " + e.getDefaultMessage())
+                .collect(Collectors.joining(", "));
+
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
+        problem.setProperty("code", "COMMON_INVALID_INPUT");
+        return handleExceptionInternal(ex, problem, headers, HttpStatus.BAD_REQUEST, request);
+    }
+
+    @ExceptionHandler(SalesOrderNotFoundException.class)
+    public ProblemDetail handleSalesOrderNotFound(SalesOrderNotFoundException e) {
+        return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage()),
+                "SO_NOT_FOUND");
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ProblemDetail handleUnexpected(Exception e) {
+        log.error("처리되지 않은 예외 발생", e);
+        return decorate(ProblemDetail.forStatusAndDetail(
+                HttpStatus.INTERNAL_SERVER_ERROR, "서버 내부 오류가 발생했습니다"), "COMMON_INTERNAL_ERROR");
+    }
+
+    private ProblemDetail decorate(ProblemDetail problem, String code) {
+        problem.setProperty("code", code);
+        problem.setProperty("timestamp", OffsetDateTime.now(clock));
+        return problem;
+    }
+
+    private String defaultCode(HttpStatusCode status) {
+        return status.is5xxServerError() ? "COMMON_INTERNAL_ERROR" : "COMMON_BAD_REQUEST";
+    }
+}

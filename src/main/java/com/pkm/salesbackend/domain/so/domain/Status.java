@@ -1,4 +1,4 @@
-package com.pkm.salesbackend.domain.salesorder.domain;
+package com.pkm.salesbackend.domain.so.domain;
 
 public enum Status {
     DRAFT,

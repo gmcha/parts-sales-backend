@@ -1,6 +1,6 @@
-package com.pkm.salesbackend.domain.salesorder.repository;
+package com.pkm.salesbackend.domain.so.repository;
 
-import com.pkm.salesbackend.domain.salesorder.domain.SalesOrder;
+import com.pkm.salesbackend.domain.so.domain.SalesOrder;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {

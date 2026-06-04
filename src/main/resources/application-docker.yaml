@@ -1,0 +1,16 @@
+# application-docker.yaml (노트북 서버 통합 compose — 매 기동 깨끗한 시드)
+spring:
+  config:
+    activate:
+      on-profile: docker
+  datasource:                  # 값은 인프라가 compose에서 주입 — 팀원은 변수 이름만 선언
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: create         # 통합 데모 — 매 기동 초기화 + 시드
+    defer-datasource-initialization: true
+  sql:
+    init:
+      mode: always

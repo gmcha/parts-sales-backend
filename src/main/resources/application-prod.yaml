@@ -1,13 +1,15 @@
+# application-prod.yaml (RDS — ECS task에서 SPRING_PROFILES_ACTIVE=prod 주입)
 spring:
-  application:
-    name: salesbackend
-
+  config:
+    activate:
+      on-profile: prod
+  datasource:                  # 값·비밀은 인프라가 ECS task def(+Secrets Manager)로 주입
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: update         # ★ RDS — 첫 배포 시 스키마 생성, 이후 데이터 보존하며 컬럼 추가
   sql:
     init:
-      mode: always                          # 외부 DB(Postgres)에 data.sql 강제 실행
-
-  jpa:
-    defer-datasource-initialization: true   # 스키마 생성 → data.sql 순서 보장
-
-server:
-  port: ${SALES_PORT}
+      mode: never              # 운영은 시드 안 함(재배포마다 중복 INSERT 방지)

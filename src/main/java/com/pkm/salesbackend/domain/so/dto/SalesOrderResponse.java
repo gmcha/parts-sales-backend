@@ -5,7 +5,6 @@ import com.pkm.salesbackend.domain.so.domain.SalesOrder;
 import com.pkm.salesbackend.domain.so.domain.Status;
 import lombok.Builder;
 
-import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 
 @Builder
@@ -17,11 +16,11 @@ public record SalesOrderResponse(
         String toWarehouseCode,
         String toWarehouseName,
         Status status,
-        LocalDateTime requestedAt,
+        OffsetDateTime requestedAt,
         String requestedBy,
         String requestedName,
-        LocalDateTime shippedAt,
-        LocalDateTime deliveredAt,
+        OffsetDateTime shippedAt,
+        OffsetDateTime deliveredAt,
         String approvedBy,
         String approvedName,
         Long totalAmount,

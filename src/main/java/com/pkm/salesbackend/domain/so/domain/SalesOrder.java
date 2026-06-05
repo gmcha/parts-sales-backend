@@ -4,7 +4,7 @@ import com.pkm.salesbackend.global.common.BaseTime;
 import jakarta.persistence.*;
 import lombok.*;
 
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 
 @Entity
 @Table(name = "sales_order")
@@ -35,11 +35,11 @@ public class SalesOrder extends BaseTime {
     @Builder.Default
     private Status status = Status.DRAFT;
 
-    private LocalDateTime requestedAt;
+    private OffsetDateTime requestedAt;
 
-    private LocalDateTime shippedAt;
+    private OffsetDateTime shippedAt;
 
-    private LocalDateTime deliveredAt;
+    private OffsetDateTime deliveredAt;
 
     private String requestedBy;
 
@@ -62,10 +62,10 @@ public class SalesOrder extends BaseTime {
     @Column(columnDefinition = "TEXT")
     private String rejectNote;
 
-    public void submit(String employeeNumber, String name) {
+    public void submit(String employeeNumber, String name, OffsetDateTime now) {
         this.status = Status.REQUESTED;
         this.requestedBy = employeeNumber;
         this.requestedName = name;
-        this.requestedAt = java.time.LocalDateTime.now();
+        this.requestedAt = now;
     }
 }

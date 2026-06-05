@@ -24,6 +24,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.OffsetDateTime;
 import java.time.Year;
 import java.util.ArrayList;
 import java.util.List;
@@ -38,6 +40,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
     private static final int MAX_LINES = 50;
 
+    private final Clock clock;
     private final SalesOrderRepository salesOrderRepository;
     private final SalesOrderLineRepository salesOrderLineRepository;
     private final SalesUserClient salesUserClient;
@@ -154,7 +157,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         }
 
         // 5. 상태 전환
-        order.submit(user.employeeNumber(), user.name());
+        order.submit(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
 
         return SalesOrderResponse.from(order);
     }

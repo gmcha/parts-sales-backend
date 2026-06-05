@@ -1,22 +1,26 @@
 package com.pkm.salesbackend.domain.so.controller;
 
+import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderLineResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
 import com.pkm.salesbackend.domain.so.service.SalesOrderLineService;
 import com.pkm.salesbackend.domain.so.service.SalesOrderService;
 import com.pkm.salesbackend.global.common.PageResponse;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.web.PageableDefault;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
+
+import java.net.URI;
 
 @RestController
 @RequiredArgsConstructor
 public class SalesOrderController {
+
     private final SalesOrderService salesOrderService;
     private final SalesOrderLineService salesOrderLineService;
 
@@ -30,5 +34,24 @@ public class SalesOrderController {
     public ResponseEntity<PageResponse<SalesOrderLineResponse>> getSalesOrderLineList(
             @ParameterObject @PageableDefault(size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         return ResponseEntity.ok(salesOrderLineService.getSalesOrderLineList(pageable));
+    }
+
+    /**
+     * POST /salesorders?submit=false  → DRAFT  (임시저장)
+     * POST /salesorders?submit=true   → REQUESTED (요청 제출)
+     *
+     * TODO: Security 설정 완료 후 @AuthenticationPrincipal Jwt jwt 로 교체
+     *       userSub = jwt.getSubject()
+     */
+    @PostMapping("/sales-orders")
+    public ResponseEntity<SalesOrderResponse> createSalesOrder(
+            @RequestHeader("X-User-Sub") String userSub,
+            @RequestParam(defaultValue = "false") boolean submit,
+            @RequestBody @Valid SalesOrderCreateRequest request) {
+
+        SalesOrderResponse response = salesOrderService.createSalesOrder(userSub, submit, request);
+        return ResponseEntity
+                .created(URI.create("/salesorders/" + response.id()))
+                .body(response);
     }
 }

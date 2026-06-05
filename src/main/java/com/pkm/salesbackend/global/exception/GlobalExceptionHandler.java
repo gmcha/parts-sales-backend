@@ -64,6 +64,36 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 "SO_NOT_FOUND");
     }
 
+    @ExceptionHandler(ItemNotFoundException.class)
+    public ProblemDetail handleItemNotFound(ItemNotFoundException e) {
+        return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage()),
+                "SO_ITEM_NOT_FOUND");
+    }
+
+    @ExceptionHandler(UserNotFoundException.class)
+    public ProblemDetail handleUserNotFound(UserNotFoundException e) {
+        return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage()),
+                "SO_USER_NOT_FOUND");
+    }
+
+    @ExceptionHandler(WarehouseNotFoundException.class)
+    public ProblemDetail handleWarehouseNotFound(WarehouseNotFoundException e) {
+        return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage()),
+                "SO_WAREHOUSE_NOT_FOUND");
+    }
+
+    @ExceptionHandler(ForbiddenRoleException.class)
+    public ProblemDetail handleForbiddenRole(ForbiddenRoleException e) {
+        return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, e.getMessage()),
+                "SO_FORBIDDEN");
+    }
+
+    @ExceptionHandler(InvalidSalesOrderException.class)
+    public ProblemDetail handleInvalidSalesOrder(InvalidSalesOrderException e) {
+        return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage()),
+                "SO_INVALID");
+    }
+
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleUnexpected(Exception e) {
         log.error("처리되지 않은 예외 발생", e);

@@ -36,22 +36,24 @@ public class SalesOrderController {
         return ResponseEntity.ok(salesOrderLineService.getSalesOrderLineList(pageable));
     }
 
-    /**
-     * POST /salesorders?submit=false  → DRAFT  (임시저장)
-     * POST /salesorders?submit=true   → REQUESTED (요청 제출)
-     *
-     * TODO: Security 설정 완료 후 @AuthenticationPrincipal Jwt jwt 로 교체
-     *       userSub = jwt.getSubject()
-     */
+    // TODO: Security 설정 완료 후 @AuthenticationPrincipal Jwt jwt 로 교체, userSub = jwt.getSubject()
+
     @PostMapping("/sales-orders")
     public ResponseEntity<SalesOrderResponse> createSalesOrder(
             @RequestHeader("X-User-Sub") String userSub,
-            @RequestParam(defaultValue = "false") boolean submit,
             @RequestBody @Valid SalesOrderCreateRequest request) {
 
-        SalesOrderResponse response = salesOrderService.createSalesOrder(userSub, submit, request);
+        SalesOrderResponse response = salesOrderService.createSalesOrder(userSub, request);
         return ResponseEntity
-                .created(URI.create("/salesorders/" + response.id()))
+                .created(URI.create("/sales-orders/" + response.id()))
                 .body(response);
+    }
+
+    @PatchMapping("/sales-orders/{id}/submit")
+    public ResponseEntity<SalesOrderResponse> submitSalesOrder(
+            @RequestHeader("X-User-Sub") String userSub,
+            @PathVariable Long id) {
+
+        return ResponseEntity.ok(salesOrderService.submitSalesOrder(userSub, id));
     }
 }

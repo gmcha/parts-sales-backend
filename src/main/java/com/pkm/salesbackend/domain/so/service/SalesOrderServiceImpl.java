@@ -12,6 +12,7 @@ import com.pkm.salesbackend.global.common.PageResponse;
 import com.pkm.salesbackend.global.exception.ForbiddenRoleException;
 import com.pkm.salesbackend.global.exception.InvalidSalesOrderException;
 import com.pkm.salesbackend.global.exception.ItemNotFoundException;
+import com.pkm.salesbackend.global.exception.SalesOrderNotFoundException;
 import com.pkm.salesbackend.global.exception.UserNotFoundException;
 import com.pkm.salesbackend.global.exception.WarehouseNotFoundException;
 import com.pkm.salesbackend.infrastructure.inventory.dto.WarehouseInfo;
@@ -23,7 +24,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDateTime;
 import java.time.Year;
 import java.util.ArrayList;
 import java.util.List;
@@ -52,21 +52,13 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
     @Override
     @Transactional
-    public SalesOrderResponse createSalesOrder(String userSub, boolean submit, SalesOrderCreateRequest request) {
-        // 1. 요청자 정보 조회
+    public SalesOrderResponse createSalesOrder(String userSub, SalesOrderCreateRequest request) {
+        // 1. 요청자 정보 조회 — DRAFT는 BRANCH_STAFF만 가능
         UserInfo user = salesUserClient.findBySub(userSub)
                 .orElseThrow(() -> new UserNotFoundException(userSub));
+        validateRole(user, "BRANCH_STAFF", "임시저장은 BRANCH_STAFF만 가능합니다.");
 
         List<SalesOrderLineRequest> lines = request.lines() != null ? request.lines() : List.of();
-
-        if (submit) {
-            // REQUESTED: BRANCH_MANAGER만 가능
-            validateRole(user, "BRANCH_MANAGER", "발주 요청 제출은 BRANCH_MANAGER만 가능합니다.");
-            validateRequestedLines(lines);
-        } else {
-            // DRAFT: BRANCH_STAFF만 가능
-            validateRole(user, "BRANCH_STAFF", "임시저장은 BRANCH_STAFF만 가능합니다.");
-        }
 
         // 2. 창고 존재·활성·이름 일치 검증
         WarehouseInfo warehouse = salesInventoryClient.findWarehouseByCode(request.fromWarehouseCode())
@@ -100,29 +92,19 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .mapToLong(l -> (long) finalItemMap.get(l.sku()).unitPrice() * l.quantity())
                 .sum();
 
-        // 5. soNumber 채번
+        // 5. soNumber 채번 및 SalesOrder 저장
         String soNumber = generateSoNumber();
-
-        // 6. 상태 결정
-        Status status = submit ? Status.REQUESTED : Status.DRAFT;
-        LocalDateTime requestedAt = submit ? LocalDateTime.now() : null;
-
-        // 7. SalesOrder 저장
         SalesOrder order = salesOrderRepository.save(
                 SalesOrder.builder()
                         .soNumber(soNumber)
                         .fromWarehouseCode(request.fromWarehouseCode())
                         .fromWarehouseName(request.fromWarehouseName())
-                        .status(status)
-                        .requestedBy(submit ? user.employeeNumber() : null)
-                        .requestedName(submit ? user.name() : null)
-                        .requestedAt(requestedAt)
                         .note(request.note())
                         .totalAmount(totalAmount)
                         .build()
         );
 
-        // 8. SalesOrderLine 저장
+        // 6. SalesOrderLine 저장
         if (!lines.isEmpty()) {
             List<SalesOrderLine> orderLines = new ArrayList<>();
             for (int i = 0; i < lines.size(); i++) {
@@ -144,6 +126,39 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         return SalesOrderResponse.from(order);
     }
 
+    @Override
+    @Transactional
+    public SalesOrderResponse submitSalesOrder(String userSub, Long id) {
+        // 1. 요청자 확인 — BRANCH_MANAGER만 가능
+        UserInfo user = salesUserClient.findBySub(userSub)
+                .orElseThrow(() -> new UserNotFoundException(userSub));
+        validateRole(user, "BRANCH_MANAGER", "발주 요청 제출은 BRANCH_MANAGER만 가능합니다.");
+
+        // 2. DRAFT 조회 및 상태 확인
+        SalesOrder order = salesOrderRepository.findById(id)
+                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: id=" + id));
+        if (order.getStatus() != Status.DRAFT) {
+            throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 제출할 수 있습니다: id=" + id + ", 현재 상태=" + order.getStatus());
+        }
+
+        // 3. 라인 검증 — 1개 이상, 50개 이하, SKU 중복 없음
+        List<SalesOrderLine> lines = salesOrderLineRepository.findBySoNumber(order.getSoNumber());
+        validateRequestedLines(lines);
+
+        // 4. 부품 활성 여부 재확인
+        Set<String> skus = lines.stream().map(SalesOrderLine::getSku).collect(Collectors.toSet());
+        Map<String, ItemInfo> itemMap = salesItemClient.findBySkus(skus);
+        for (String sku : skus) {
+            if (!itemMap.containsKey(sku)) throw new ItemNotFoundException(sku);
+            if (!itemMap.get(sku).active()) throw new InvalidSalesOrderException("비활성 부품은 주문할 수 없습니다: sku=" + sku);
+        }
+
+        // 5. 상태 전환
+        order.submit(user.employeeNumber(), user.name());
+
+        return SalesOrderResponse.from(order);
+    }
+
     // ── 역할 검증 ──────────────────────────────────────────────
     private void validateRole(UserInfo user, String requiredRole, String message) {
         if (!requiredRole.equals(user.role())) {
@@ -152,7 +167,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     }
 
     // ── REQUESTED 전용 비즈니스 규칙 검증 ───────────────────────
-    private void validateRequestedLines(List<SalesOrderLineRequest> lines) {
+    private void validateRequestedLines(List<SalesOrderLine> lines) {
         if (lines.isEmpty()) {
             throw new InvalidSalesOrderException("발주 요청 제출 시 최소 1개의 품목이 필요합니다.");
         }
@@ -160,11 +175,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             throw new InvalidSalesOrderException("발주 품목은 최대 " + MAX_LINES + "개까지 등록 가능합니다.");
         }
 
-        // SKU 중복 검사
         Set<String> seen = new java.util.HashSet<>();
-        for (SalesOrderLineRequest line : lines) {
-            if (!seen.add(line.sku())) {
-                throw new InvalidSalesOrderException("동일한 발주 내 중복된 부품(SKU)이 있습니다: " + line.sku());
+        for (SalesOrderLine line : lines) {
+            if (!seen.add(line.getSku())) {
+                throw new InvalidSalesOrderException("동일한 발주 내 중복된 부품(SKU)이 있습니다: " + line.getSku());
             }
         }
     }

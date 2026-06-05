@@ -61,4 +61,11 @@ public class SalesOrder extends BaseTime {
 
     @Column(columnDefinition = "TEXT")
     private String rejectNote;
+
+    public void submit(String employeeNumber, String name) {
+        this.status = Status.REQUESTED;
+        this.requestedBy = employeeNumber;
+        this.requestedName = name;
+        this.requestedAt = java.time.LocalDateTime.now();
+    }
 }

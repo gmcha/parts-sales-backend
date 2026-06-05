@@ -8,5 +8,7 @@ import org.springframework.data.domain.Pageable;
 public interface SalesOrderService {
     PageResponse<SalesOrderResponse> getSalesOrderList(Pageable pageable);
 
-    SalesOrderResponse createSalesOrder(String userSub, boolean submit, SalesOrderCreateRequest request);
+    SalesOrderResponse createSalesOrder(String userSub, SalesOrderCreateRequest request);
+
+    SalesOrderResponse submitSalesOrder(String userSub, Long id);
 }

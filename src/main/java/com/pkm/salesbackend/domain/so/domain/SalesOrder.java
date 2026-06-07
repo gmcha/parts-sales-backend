@@ -62,6 +62,11 @@ public class SalesOrder extends BaseTime {
     @Column(columnDefinition = "TEXT")
     private String rejectNote;
 
+    public void applySubmitSnapshot(String warehouseName, long totalAmount) {
+        this.fromWarehouseName = warehouseName;
+        this.totalAmount = totalAmount;
+    }
+
     public void submit(String employeeNumber, String name, OffsetDateTime now) {
         this.status = Status.REQUESTED;
         this.requestedBy = employeeNumber;

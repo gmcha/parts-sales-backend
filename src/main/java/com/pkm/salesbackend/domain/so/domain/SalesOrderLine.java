@@ -27,13 +27,10 @@ public class SalesOrderLine extends BaseTime {
     @Column(nullable = false)
     private String sku;
 
-    @Column(nullable = false)
     private String nameSnapshot;
 
-    @Column(nullable = false)
     private Integer unitPriceSnapshot;
 
-//    @Column(nullable = false)
     private String unitSnapshot;
 
     @Column(nullable = false)
@@ -42,4 +39,10 @@ public class SalesOrderLine extends BaseTime {
     @Column(nullable = false)
     @Builder.Default
     private Integer fulfilledQuantity = 0;
+
+    public void applySnapshot(String name, int unitPrice, String unit) {
+        this.nameSnapshot = name;
+        this.unitPriceSnapshot = unitPrice;
+        this.unitSnapshot = unit;
+    }
 }

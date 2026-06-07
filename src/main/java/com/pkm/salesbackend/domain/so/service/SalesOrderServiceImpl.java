@@ -63,25 +63,17 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
         List<SalesOrderLineRequest> lines = request.lines() != null ? request.lines() : List.of();
 
-        // 2. 창고 존재·활성·이름 일치 검증
-        WarehouseInfo warehouse = salesInventoryClient.findWarehouseByCode(request.fromWarehouseCode())
+        // 2. 창고 존재·활성 검증 (이름은 DRAFT에 저장하지 않음 — submit 시 실시간 반영)
+        salesInventoryClient.findWarehouseByCode(request.fromWarehouseCode())
                 .filter(w -> w.active())
                 .orElseThrow(() -> new WarehouseNotFoundException(request.fromWarehouseCode()));
 
-        if (!warehouse.name().equals(request.fromWarehouseName())) {
-            throw new InvalidSalesOrderException(
-                    "창고 코드와 이름이 일치하지 않습니다: code=" + request.fromWarehouseCode()
-                    + ", 입력된 이름=" + request.fromWarehouseName()
-                    + ", 실제 이름=" + warehouse.name());
-        }
-
-        // 3. 부품 정보 일괄 조회 (라인이 있을 때만)
-        Map<String, ItemInfo> itemMap = Map.of();
+        // 3. SKU 존재·활성 검증 (스냅샷은 저장하지 않음 — submit 시 실시간 반영)
         if (!lines.isEmpty()) {
             Set<String> skus = lines.stream()
                     .map(SalesOrderLineRequest::sku)
                     .collect(Collectors.toSet());
-            itemMap = salesItemClient.findBySkus(skus);
+            Map<String, ItemInfo> itemMap = salesItemClient.findBySkus(skus);
 
             for (String sku : skus) {
                 if (!itemMap.containsKey(sku)) throw new ItemNotFoundException(sku);
@@ -89,37 +81,25 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             }
         }
 
-        // 4. totalAmount 선계산
-        Map<String, ItemInfo> finalItemMap = itemMap;
-        long totalAmount = lines.stream()
-                .mapToLong(l -> (long) finalItemMap.get(l.sku()).unitPrice() * l.quantity())
-                .sum();
-
-        // 5. soNumber 채번 및 SalesOrder 저장
+        // 4. soNumber 채번 및 SalesOrder 저장 (totalAmount는 submit 시 계산)
         String soNumber = generateSoNumber();
         SalesOrder order = salesOrderRepository.save(
                 SalesOrder.builder()
                         .soNumber(soNumber)
                         .fromWarehouseCode(request.fromWarehouseCode())
-                        .fromWarehouseName(request.fromWarehouseName())
                         .note(request.note())
-                        .totalAmount(totalAmount)
                         .build()
         );
 
-        // 6. SalesOrderLine 저장
+        // 5. SalesOrderLine 저장 (sku·quantity만, 스냅샷은 submit 시 채움)
         if (!lines.isEmpty()) {
             List<SalesOrderLine> orderLines = new ArrayList<>();
             for (int i = 0; i < lines.size(); i++) {
                 SalesOrderLineRequest lineReq = lines.get(i);
-                ItemInfo item = finalItemMap.get(lineReq.sku());
                 orderLines.add(SalesOrderLine.builder()
                         .soNumber(soNumber)
                         .lineNo((long) (i + 1))
-                        .sku(item.sku())
-                        .nameSnapshot(item.name())
-                        .unitPriceSnapshot(item.unitPrice())
-                        .unitSnapshot(item.unit())
+                        .sku(lineReq.sku())
                         .quantity(lineReq.quantity())
                         .build());
             }
@@ -148,15 +128,28 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         List<SalesOrderLine> lines = salesOrderLineRepository.findBySoNumber(order.getSoNumber());
         validateRequestedLines(lines);
 
-        // 4. 부품 활성 여부 재확인
+        // 4. 부품 실시간 조회 — 활성 확인 + 스냅샷 채움
         Set<String> skus = lines.stream().map(SalesOrderLine::getSku).collect(Collectors.toSet());
         Map<String, ItemInfo> itemMap = salesItemClient.findBySkus(skus);
         for (String sku : skus) {
             if (!itemMap.containsKey(sku)) throw new ItemNotFoundException(sku);
             if (!itemMap.get(sku).active()) throw new InvalidSalesOrderException("비활성 부품은 주문할 수 없습니다: sku=" + sku);
         }
+        lines.forEach(line -> {
+            ItemInfo item = itemMap.get(line.getSku());
+            line.applySnapshot(item.name(), item.unitPrice(), item.unit());
+        });
 
-        // 5. 상태 전환
+        // 5. 창고명 실시간 조회 + totalAmount 계산 후 SalesOrder에 반영
+        WarehouseInfo warehouse = salesInventoryClient.findWarehouseByCode(order.getFromWarehouseCode())
+                .filter(w -> w.active())
+                .orElseThrow(() -> new WarehouseNotFoundException(order.getFromWarehouseCode()));
+        long totalAmount = lines.stream()
+                .mapToLong(l -> (long) itemMap.get(l.getSku()).unitPrice() * l.getQuantity())
+                .sum();
+        order.applySubmitSnapshot(warehouse.name(), totalAmount);
+
+        // 6. 상태 전환
         order.submit(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
 
         return SalesOrderResponse.from(order);

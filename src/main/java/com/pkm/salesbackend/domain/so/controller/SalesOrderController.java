@@ -38,7 +38,7 @@ public class SalesOrderController {
 
     // TODO: Security 설정 완료 후 @AuthenticationPrincipal Jwt jwt 로 교체, userSub = jwt.getSubject()
 
-    @PostMapping("/sales-orders")
+    @PostMapping("/api/sales-orders")
     public ResponseEntity<SalesOrderResponse> createSalesOrder(
             @RequestHeader("X-User-Sub") String userSub,
             @RequestBody @Valid SalesOrderCreateRequest request) {
@@ -49,7 +49,7 @@ public class SalesOrderController {
                 .body(response);
     }
 
-    @PatchMapping("/sales-orders/{id}/submit")
+    @PatchMapping("/api/sales-orders/{id}/submit")
     public ResponseEntity<SalesOrderResponse> submitSalesOrder(
             @RequestHeader("X-User-Sub") String userSub,
             @PathVariable Long id) {

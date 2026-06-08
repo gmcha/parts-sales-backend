@@ -63,17 +63,18 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
         List<SalesOrderLineRequest> lines = request.lines() != null ? request.lines() : List.of();
 
-        // 2. 창고 존재·활성 검증 (이름은 DRAFT에 저장하지 않음 — submit 시 실시간 반영)
-        salesInventoryClient.findWarehouseByCode(request.fromWarehouseCode())
+        // 2. 창고 존재·활성 검증 + 창고명 스냅샷 확보 (이력 테이블이므로 DRAFT 생성 시점에 백엔드가 직접 조회해 기록)
+        WarehouseInfo warehouse = salesInventoryClient.findWarehouseByCode(request.fromWarehouseCode())
                 .filter(w -> w.active())
                 .orElseThrow(() -> new WarehouseNotFoundException(request.fromWarehouseCode()));
 
-        // 3. SKU 존재·활성 검증 (스냅샷은 저장하지 않음 — submit 시 실시간 반영)
+        // 3. SKU 존재·활성 검증 + 부품 스냅샷 확보 (프론트가 보낸 값이 아닌, 백엔드가 직접 조회한 값으로 기록)
+        Map<String, ItemInfo> itemMap = Map.of();
         if (!lines.isEmpty()) {
             Set<String> skus = lines.stream()
                     .map(SalesOrderLineRequest::sku)
                     .collect(Collectors.toSet());
-            Map<String, ItemInfo> itemMap = salesItemClient.findBySkus(skus);
+            itemMap = salesItemClient.findBySkus(skus);
 
             for (String sku : skus) {
                 if (!itemMap.containsKey(sku)) throw new ItemNotFoundException(sku);
@@ -81,25 +82,37 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             }
         }
 
-        // 4. soNumber 채번 및 SalesOrder 저장 (totalAmount는 submit 시 계산)
+        // 4. totalAmount 계산 (백엔드가 조회한 단가 기준)
+        long totalAmount = 0L;
+        for (SalesOrderLineRequest lineReq : lines) {
+            totalAmount += (long) itemMap.get(lineReq.sku()).unitPrice() * lineReq.quantity();
+        }
+
+        // 5. soNumber 채번 및 SalesOrder 저장 (창고명·totalAmount 스냅샷 포함)
         String soNumber = generateSoNumber();
         SalesOrder order = salesOrderRepository.save(
                 SalesOrder.builder()
                         .soNumber(soNumber)
                         .fromWarehouseCode(request.fromWarehouseCode())
+                        .fromWarehouseName(warehouse.name())
+                        .totalAmount(totalAmount)
                         .note(request.note())
                         .build()
         );
 
-        // 5. SalesOrderLine 저장 (sku·quantity만, 스냅샷은 submit 시 채움)
+        // 6. SalesOrderLine 저장 (sku·quantity + 부품 스냅샷)
         if (!lines.isEmpty()) {
             List<SalesOrderLine> orderLines = new ArrayList<>();
             for (int i = 0; i < lines.size(); i++) {
                 SalesOrderLineRequest lineReq = lines.get(i);
+                ItemInfo item = itemMap.get(lineReq.sku());
                 orderLines.add(SalesOrderLine.builder()
                         .soNumber(soNumber)
                         .lineNo((long) (i + 1))
                         .sku(lineReq.sku())
+                        .nameSnapshot(item.name())
+                        .unitPriceSnapshot(item.unitPrice())
+                        .unitSnapshot(item.unit())
                         .quantity(lineReq.quantity())
                         .build());
             }

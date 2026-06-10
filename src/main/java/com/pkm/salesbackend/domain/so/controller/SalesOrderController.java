@@ -38,22 +38,22 @@ public class SalesOrderController {
 
     // TODO: Security 설정 완료 후 @AuthenticationPrincipal Jwt jwt 로 교체, userSub = jwt.getSubject()
 
-    @PostMapping("/sales-orders")
+    @PostMapping("/api/sales-orders")
     public ResponseEntity<SalesOrderResponse> createSalesOrder(
             @RequestHeader("X-User-Sub") String userSub,
             @RequestBody @Valid SalesOrderCreateRequest request) {
 
         SalesOrderResponse response = salesOrderService.createSalesOrder(userSub, request);
         return ResponseEntity
-                .created(URI.create("/sales-orders/" + response.id()))
+                .created(URI.create("/api/sales-orders/" + response.soNumber()))
                 .body(response);
     }
 
-    @PatchMapping("/sales-orders/{id}/submit")
+    @PatchMapping("/api/sales-orders/{soNumber}/submit")
     public ResponseEntity<SalesOrderResponse> submitSalesOrder(
             @RequestHeader("X-User-Sub") String userSub,
-            @PathVariable Long id) {
+            @PathVariable String soNumber) {
 
-        return ResponseEntity.ok(salesOrderService.submitSalesOrder(userSub, id));
+        return ResponseEntity.ok(salesOrderService.submitSalesOrder(userSub, soNumber));
     }
 }

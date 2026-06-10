@@ -1,4 +1,4 @@
-package com.pkm.salesbackend.domain.so.domain;
+package com.pkm.salesbackend.domain.so.entity;
 
 public enum RejectCause {
     INSUFFICIENT_STOCK,

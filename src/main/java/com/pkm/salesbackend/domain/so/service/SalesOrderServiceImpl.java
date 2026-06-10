@@ -1,20 +1,20 @@
 package com.pkm.salesbackend.domain.so.service;
 
-import com.pkm.salesbackend.domain.so.domain.SalesOrder;
-import com.pkm.salesbackend.domain.so.domain.SalesOrderLine;
-import com.pkm.salesbackend.domain.so.domain.Status;
+import com.pkm.salesbackend.domain.so.entity.SalesOrder;
+import com.pkm.salesbackend.domain.so.entity.SalesOrderLine;
+import com.pkm.salesbackend.domain.so.entity.Status;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderLineRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderLineRepository;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderRepository;
 import com.pkm.salesbackend.global.common.PageResponse;
-import com.pkm.salesbackend.global.exception.ForbiddenRoleException;
-import com.pkm.salesbackend.global.exception.InvalidSalesOrderException;
-import com.pkm.salesbackend.global.exception.ItemNotFoundException;
-import com.pkm.salesbackend.global.exception.SalesOrderNotFoundException;
-import com.pkm.salesbackend.global.exception.UserNotFoundException;
-import com.pkm.salesbackend.global.exception.WarehouseNotFoundException;
+import com.pkm.salesbackend.domain.so.exception.ForbiddenRoleException;
+import com.pkm.salesbackend.domain.so.exception.InvalidSalesOrderException;
+import com.pkm.salesbackend.domain.so.exception.ItemNotFoundException;
+import com.pkm.salesbackend.domain.so.exception.SalesOrderNotFoundException;
+import com.pkm.salesbackend.domain.so.exception.UserNotFoundException;
+import com.pkm.salesbackend.domain.so.exception.WarehouseNotFoundException;
 import com.pkm.salesbackend.infrastructure.inventory.dto.WarehouseInfo;
 import com.pkm.salesbackend.infrastructure.item.dto.ItemInfo;
 import com.pkm.salesbackend.infrastructure.user.dto.UserInfo;
@@ -56,24 +56,28 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     @Transactional
     public SalesOrderResponse createSalesOrder(String userSub, SalesOrderCreateRequest request) {
-        // 1. 요청자 정보 조회 — DRAFT는 BRANCH_STAFF만 가능
+        // 1. 요청자 정보 조회 — DRAFT는 BRANCH_STAFF·BRANCH_MANAGER만 가능
         UserInfo user = salesUserClient.findBySub(userSub)
                 .orElseThrow(() -> new UserNotFoundException(userSub));
-        validateRole(user, "BRANCH_STAFF", "임시저장은 BRANCH_STAFF만 가능합니다.");
+        validateRole(user, Set.of("BRANCH_STAFF", "BRANCH_MANAGER"), "임시저장은 지점 사용자만 가능합니다.");
 
         List<SalesOrderLineRequest> lines = request.lines() != null ? request.lines() : List.of();
 
-        // 2. 창고 존재·활성 검증 (이름은 DRAFT에 저장하지 않음 — submit 시 실시간 반영)
-        salesInventoryClient.findWarehouseByCode(request.fromWarehouseCode())
-                .filter(w -> w.active())
-                .orElseThrow(() -> new WarehouseNotFoundException(request.fromWarehouseCode()));
+        // 2. 출고 창고는 요청자 소속에서 도출 — tenancyId(=창고코드). 프론트가 임의 창고를 보낼 수 없게 서버가 결정.
+        String fromWarehouseCode = user.tenancyId();
 
-        // 3. SKU 존재·활성 검증 (스냅샷은 저장하지 않음 — submit 시 실시간 반영)
+        // 3. 창고 존재·활성 검증 + 창고명 스냅샷 확보 (이력 테이블이므로 DRAFT 생성 시점에 백엔드가 직접 조회해 기록)
+        WarehouseInfo warehouse = salesInventoryClient.findWarehouseByCode(fromWarehouseCode)
+                .filter(w -> w.active())
+                .orElseThrow(() -> new WarehouseNotFoundException(fromWarehouseCode));
+
+        // 4. SKU 존재·활성 검증 + 부품 스냅샷 확보 (프론트가 보낸 값이 아닌, 백엔드가 직접 조회한 값으로 기록)
+        Map<String, ItemInfo> itemMap = Map.of();
         if (!lines.isEmpty()) {
             Set<String> skus = lines.stream()
                     .map(SalesOrderLineRequest::sku)
                     .collect(Collectors.toSet());
-            Map<String, ItemInfo> itemMap = salesItemClient.findBySkus(skus);
+            itemMap = salesItemClient.findBySkus(skus);
 
             for (String sku : skus) {
                 if (!itemMap.containsKey(sku)) throw new ItemNotFoundException(sku);
@@ -81,25 +85,37 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             }
         }
 
-        // 4. soNumber 채번 및 SalesOrder 저장 (totalAmount는 submit 시 계산)
+        // 5. totalAmount 계산 (백엔드가 조회한 단가 기준)
+        long totalAmount = 0L;
+        for (SalesOrderLineRequest lineReq : lines) {
+            totalAmount += (long) itemMap.get(lineReq.sku()).unitPrice() * lineReq.quantity();
+        }
+
+        // 6. soNumber 채번 및 SalesOrder 저장 (창고코드·창고명·totalAmount 스냅샷 포함)
         String soNumber = generateSoNumber();
         SalesOrder order = salesOrderRepository.save(
                 SalesOrder.builder()
                         .soNumber(soNumber)
-                        .fromWarehouseCode(request.fromWarehouseCode())
+                        .fromWarehouseCode(fromWarehouseCode)
+                        .fromWarehouseName(warehouse.name())
+                        .totalAmount(totalAmount)
                         .note(request.note())
                         .build()
         );
 
-        // 5. SalesOrderLine 저장 (sku·quantity만, 스냅샷은 submit 시 채움)
+        // 7. SalesOrderLine 저장 (sku·quantity + 부품 스냅샷)
         if (!lines.isEmpty()) {
             List<SalesOrderLine> orderLines = new ArrayList<>();
             for (int i = 0; i < lines.size(); i++) {
                 SalesOrderLineRequest lineReq = lines.get(i);
+                ItemInfo item = itemMap.get(lineReq.sku());
                 orderLines.add(SalesOrderLine.builder()
                         .soNumber(soNumber)
                         .lineNo((long) (i + 1))
                         .sku(lineReq.sku())
+                        .nameSnapshot(item.name())
+                        .unitPriceSnapshot(item.unitPrice())
+                        .unitSnapshot(item.unit())
                         .quantity(lineReq.quantity())
                         .build());
             }
@@ -111,17 +127,22 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
     @Override
     @Transactional
-    public SalesOrderResponse submitSalesOrder(String userSub, Long id) {
+    public SalesOrderResponse submitSalesOrder(String userSub, String soNumber) {
         // 1. 요청자 확인 — BRANCH_MANAGER만 가능
         UserInfo user = salesUserClient.findBySub(userSub)
                 .orElseThrow(() -> new UserNotFoundException(userSub));
         validateRole(user, "BRANCH_MANAGER", "발주 요청 제출은 BRANCH_MANAGER만 가능합니다.");
 
         // 2. DRAFT 조회 및 상태 확인
-        SalesOrder order = salesOrderRepository.findById(id)
-                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: id=" + id));
+        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
         if (order.getStatus() != Status.DRAFT) {
-            throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 제출할 수 있습니다: id=" + id + ", 현재 상태=" + order.getStatus());
+            throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 제출할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
+        }
+
+        // 2-1. 창고 소속 검증 — 제출 매니저의 tenancyId(=창고코드)가 DRAFT의 출고 창고와 일치해야 함 (타 지점 DRAFT 제출 차단)
+        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 제출할 수 있습니다.");
         }
 
         // 3. 라인 검증 — 1개 이상, 50개 이하, SKU 중복 없음
@@ -158,6 +179,12 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     // ── 역할 검증 ──────────────────────────────────────────────
     private void validateRole(UserInfo user, String requiredRole, String message) {
         if (!requiredRole.equals(user.role())) {
+            throw new ForbiddenRoleException(message);
+        }
+    }
+
+    private void validateRole(UserInfo user, Set<String> allowedRoles, String message) {
+        if (!allowedRoles.contains(user.role())) {
             throw new ForbiddenRoleException(message);
         }
     }

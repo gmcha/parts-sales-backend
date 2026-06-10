@@ -1,4 +1,4 @@
-package com.pkm.salesbackend.global.exception;
+package com.pkm.salesbackend.domain.so.exception;
 
 public class ItemNotFoundException extends RuntimeException {
     public ItemNotFoundException(String sku) {

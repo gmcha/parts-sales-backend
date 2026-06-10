@@ -1,6 +1,6 @@
 package com.pkm.salesbackend.domain.so.service;
 
-import com.pkm.salesbackend.domain.so.domain.SalesOrderLine;
+import com.pkm.salesbackend.domain.so.entity.SalesOrderLine;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderLineResponse;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderLineRepository;
 import com.pkm.salesbackend.global.common.PageResponse;

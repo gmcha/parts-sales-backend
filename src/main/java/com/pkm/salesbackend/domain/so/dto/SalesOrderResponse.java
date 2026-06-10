@@ -1,8 +1,8 @@
 package com.pkm.salesbackend.domain.so.dto;
 
-import com.pkm.salesbackend.domain.so.domain.RejectCause;
-import com.pkm.salesbackend.domain.so.domain.SalesOrder;
-import com.pkm.salesbackend.domain.so.domain.Status;
+import com.pkm.salesbackend.domain.so.entity.RejectCause;
+import com.pkm.salesbackend.domain.so.entity.SalesOrder;
+import com.pkm.salesbackend.domain.so.entity.Status;
 import lombok.Builder;
 
 import java.time.OffsetDateTime;

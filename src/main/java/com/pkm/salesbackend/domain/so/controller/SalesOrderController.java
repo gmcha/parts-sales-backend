@@ -1,6 +1,7 @@
 package com.pkm.salesbackend.domain.so.controller;
 
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderLineResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
 import com.pkm.salesbackend.domain.so.service.SalesOrderLineService;
@@ -37,6 +38,13 @@ public class SalesOrderController {
     }
 
     // TODO: Security 설정 완료 후 @AuthenticationPrincipal Jwt jwt 로 교체, userSub = jwt.getSubject()
+
+    @GetMapping("/api/sales-orders/form")
+    public ResponseEntity<SalesOrderFormResponse> getCreateForm(
+            @RequestHeader("X-User-Sub") String userSub) {
+
+        return ResponseEntity.ok(salesOrderService.getCreateForm(userSub));
+    }
 
     @PostMapping("/api/sales-orders")
     public ResponseEntity<SalesOrderResponse> createSalesOrder(

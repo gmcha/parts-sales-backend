@@ -4,6 +4,7 @@ import com.pkm.salesbackend.domain.so.entity.SalesOrder;
 import com.pkm.salesbackend.domain.so.entity.SalesOrderLine;
 import com.pkm.salesbackend.domain.so.entity.Status;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderLineRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
@@ -16,6 +17,7 @@ import com.pkm.salesbackend.domain.so.exception.ItemNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.SalesOrderNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.UserNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.WarehouseNotFoundException;
+import com.pkm.salesbackend.infrastructure.inventory.dto.StockInfo;
 import com.pkm.salesbackend.infrastructure.inventory.dto.WarehouseInfo;
 import com.pkm.salesbackend.infrastructure.item.dto.ItemInfo;
 import com.pkm.salesbackend.infrastructure.user.dto.UserInfo;
@@ -29,6 +31,7 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.Year;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -67,6 +70,39 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .orElseThrow(() -> new WarehouseNotFoundException(fromWarehouseCode));
 
         return new SalesOrderFormResponse(warehouse.code(), warehouse.name());
+    }
+
+    @Override
+    public SalesOrderDetailResponse getSalesOrderDetail(String userSub, String soNumber) {
+        // 지점용 상세 조회 — 지점 사용자만, 본인 소속 창고의 발주만 열람 가능.
+        UserInfo user = salesUserClient.findBySub(userSub)
+                .orElseThrow(() -> new UserNotFoundException(userSub));
+        validateRole(user, Set.of("BRANCH_STAFF", "BRANCH_MANAGER"), "지점 발주 요청 조회는 지점 사용자만 가능합니다.");
+
+        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+
+        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 조회할 수 있습니다.");
+        }
+
+        List<SalesOrderLine> lines = salesOrderLineRepository.findBySoNumber(soNumber);
+
+        // 라인별 재고(current/safety)는 출고 창고 기준으로 Inventory에서 일괄 조회.
+        // skus가 비면 findStocks 계약(not empty) 위반이므로, 라인이 없을 땐 호출하지 않는다.
+        Map<String, StockInfo> stockBySku = Map.of();
+        if (!lines.isEmpty()) {
+            Set<String> skus = lines.stream().map(SalesOrderLine::getSku).collect(Collectors.toSet());
+            Map<String, StockInfo> fetched = salesInventoryClient.findStocks(order.getFromWarehouseCode(), skus);
+            // 구현체가 부분 맵을 줘도 NPE 없도록 요청한 모든 sku를 0(DEFAULT)으로 정규화.
+            Map<String, StockInfo> normalized = new HashMap<>();
+            for (String sku : skus) {
+                normalized.put(sku, fetched.getOrDefault(sku, new StockInfo(sku, 0, 0)));
+            }
+            stockBySku = normalized;
+        }
+
+        return SalesOrderDetailResponse.of(order, lines, stockBySku);
     }
 
     @Override

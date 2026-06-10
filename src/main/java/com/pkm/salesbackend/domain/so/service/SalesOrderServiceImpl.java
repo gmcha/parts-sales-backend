@@ -63,12 +63,15 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
         List<SalesOrderLineRequest> lines = request.lines() != null ? request.lines() : List.of();
 
-        // 2. 창고 존재·활성 검증 + 창고명 스냅샷 확보 (이력 테이블이므로 DRAFT 생성 시점에 백엔드가 직접 조회해 기록)
-        WarehouseInfo warehouse = salesInventoryClient.findWarehouseByCode(request.fromWarehouseCode())
-                .filter(w -> w.active())
-                .orElseThrow(() -> new WarehouseNotFoundException(request.fromWarehouseCode()));
+        // 2. 출고 창고는 요청자 소속에서 도출 — tenancyId(=창고코드). 프론트가 임의 창고를 보낼 수 없게 서버가 결정.
+        String fromWarehouseCode = user.tenancyId();
 
-        // 3. SKU 존재·활성 검증 + 부품 스냅샷 확보 (프론트가 보낸 값이 아닌, 백엔드가 직접 조회한 값으로 기록)
+        // 3. 창고 존재·활성 검증 + 창고명 스냅샷 확보 (이력 테이블이므로 DRAFT 생성 시점에 백엔드가 직접 조회해 기록)
+        WarehouseInfo warehouse = salesInventoryClient.findWarehouseByCode(fromWarehouseCode)
+                .filter(w -> w.active())
+                .orElseThrow(() -> new WarehouseNotFoundException(fromWarehouseCode));
+
+        // 4. SKU 존재·활성 검증 + 부품 스냅샷 확보 (프론트가 보낸 값이 아닌, 백엔드가 직접 조회한 값으로 기록)
         Map<String, ItemInfo> itemMap = Map.of();
         if (!lines.isEmpty()) {
             Set<String> skus = lines.stream()
@@ -82,25 +85,25 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             }
         }
 
-        // 4. totalAmount 계산 (백엔드가 조회한 단가 기준)
+        // 5. totalAmount 계산 (백엔드가 조회한 단가 기준)
         long totalAmount = 0L;
         for (SalesOrderLineRequest lineReq : lines) {
             totalAmount += (long) itemMap.get(lineReq.sku()).unitPrice() * lineReq.quantity();
         }
 
-        // 5. soNumber 채번 및 SalesOrder 저장 (창고명·totalAmount 스냅샷 포함)
+        // 6. soNumber 채번 및 SalesOrder 저장 (창고코드·창고명·totalAmount 스냅샷 포함)
         String soNumber = generateSoNumber();
         SalesOrder order = salesOrderRepository.save(
                 SalesOrder.builder()
                         .soNumber(soNumber)
-                        .fromWarehouseCode(request.fromWarehouseCode())
+                        .fromWarehouseCode(fromWarehouseCode)
                         .fromWarehouseName(warehouse.name())
                         .totalAmount(totalAmount)
                         .note(request.note())
                         .build()
         );
 
-        // 6. SalesOrderLine 저장 (sku·quantity + 부품 스냅샷)
+        // 7. SalesOrderLine 저장 (sku·quantity + 부품 스냅샷)
         if (!lines.isEmpty()) {
             List<SalesOrderLine> orderLines = new ArrayList<>();
             for (int i = 0; i < lines.size(); i++) {

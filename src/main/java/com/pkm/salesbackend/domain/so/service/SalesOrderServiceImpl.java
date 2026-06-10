@@ -4,6 +4,7 @@ import com.pkm.salesbackend.domain.so.entity.SalesOrder;
 import com.pkm.salesbackend.domain.so.entity.SalesOrderLine;
 import com.pkm.salesbackend.domain.so.entity.Status;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderLineRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderLineRepository;
@@ -51,6 +52,21 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     public PageResponse<SalesOrderResponse> getSalesOrderList(Pageable pageable) {
         Page<SalesOrder> page = salesOrderRepository.findAll(pageable);
         return PageResponse.of(page.map(SalesOrderResponse::from));
+    }
+
+    @Override
+    public SalesOrderFormResponse getCreateForm(String userSub) {
+        // 발주 등록 폼 진입 — 요청자(지점 사용자)의 소속 창고를 서버가 결정해 미리 채운다 (생성과 동일 권한).
+        UserInfo user = salesUserClient.findBySub(userSub)
+                .orElseThrow(() -> new UserNotFoundException(userSub));
+        validateRole(user, Set.of("BRANCH_STAFF", "BRANCH_MANAGER"), "발주 요청 등록은 지점 사용자만 가능합니다.");
+
+        String fromWarehouseCode = user.tenancyId();
+        WarehouseInfo warehouse = salesInventoryClient.findWarehouseByCode(fromWarehouseCode)
+                .filter(w -> w.active())
+                .orElseThrow(() -> new WarehouseNotFoundException(fromWarehouseCode));
+
+        return new SalesOrderFormResponse(warehouse.code(), warehouse.name());
     }
 
     @Override

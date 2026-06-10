@@ -64,6 +64,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return handleExceptionInternal(ex, problem, headers, HttpStatus.BAD_REQUEST, request);
     }
 
+    // 400 — 잘못된 요청 파라미터(기간 초과 등). 프론트 분기 코드라 명시.
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ProblemDetail handleIllegalArgument(IllegalArgumentException e) {
+        return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage()),
+                "COMMON_INVALID_INPUT");
+    }
+
     @ExceptionHandler(SalesOrderNotFoundException.class)
     public ProblemDetail handleSalesOrderNotFound(SalesOrderNotFoundException e) {
         return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage()),

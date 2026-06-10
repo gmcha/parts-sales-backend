@@ -1,0 +1,82 @@
+package com.pkm.salesbackend.domain.so.repository;
+
+import com.pkm.salesbackend.domain.so.entity.SalesOrder;
+import com.pkm.salesbackend.domain.so.entity.SalesOrderLine;
+import com.pkm.salesbackend.domain.so.entity.Status;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Subquery;
+import org.springframework.data.jpa.domain.Specification;
+
+import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+/** 발주 요청 목록 조회용 동적 조건 빌더. */
+public final class SalesOrderSpecifications {
+
+    private SalesOrderSpecifications() {}
+
+    /**
+     * @param forcedWarehouseCode 지점 사용자면 강제 창고코드(null 아님), 본사면 null
+     * @param branchCodeFilter    본사의 선택적 지점 필터(null 가능). forcedWarehouseCode가 있으면 무시
+     * @param startInclusive      requestedAt >= 이 시각
+     * @param endExclusive        requestedAt < 이 시각
+     */
+    public static Specification<SalesOrder> search(
+            String keyword,
+            List<Status> statuses,
+            String forcedWarehouseCode,
+            String branchCodeFilter,
+            OffsetDateTime startInclusive,
+            OffsetDateTime endExclusive,
+            List<Status> excludedStatuses) {
+
+        return (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+
+            // 기간 — requestedAt 기준. DRAFT(null requestedAt)는 자연 제외.
+            predicates.add(cb.greaterThanOrEqualTo(root.get("requestedAt"), startInclusive));
+            predicates.add(cb.lessThan(root.get("requestedAt"), endExclusive));
+
+            // 상태 다중 선택
+            if (statuses != null && !statuses.isEmpty()) {
+                predicates.add(root.get("status").in(statuses));
+            }
+
+            // 상태 차단 (본사 조회 — DRAFT·CANCELED) — statuses에 와도 함께 AND되어 제외된다.
+            if (excludedStatuses != null && !excludedStatuses.isEmpty()) {
+                predicates.add(cb.not(root.get("status").in(excludedStatuses)));
+            }
+
+            // 창고 범위 — 지점은 강제, 본사는 선택적 필터
+            if (forcedWarehouseCode != null) {
+                predicates.add(cb.equal(root.get("fromWarehouseCode"), forcedWarehouseCode));
+            } else if (branchCodeFilter != null && !branchCodeFilter.isBlank()) {
+                predicates.add(cb.equal(root.get("fromWarehouseCode"), branchCodeFilter));
+            }
+
+            // 통합 검색 — 요청번호 / 지점명·코드 / 부품(sku·명, 라인 서브쿼리)
+            if (keyword != null && !keyword.isBlank()) {
+                String pattern = "%" + keyword.toLowerCase() + "%";
+
+                Predicate soNumberLike = cb.like(cb.lower(root.get("soNumber")), pattern);
+                Predicate whNameLike = cb.like(cb.lower(root.get("fromWarehouseName")), pattern);
+                Predicate whCodeLike = cb.like(cb.lower(root.get("fromWarehouseCode")), pattern);
+
+                Subquery<String> sub = query.subquery(String.class);
+                var line = sub.from(SalesOrderLine.class);
+                sub.select(line.get("soNumber"))
+                        .where(cb.and(
+                                cb.equal(line.get("soNumber"), root.get("soNumber")),
+                                cb.or(
+                                        cb.like(cb.lower(line.get("sku")), pattern),
+                                        cb.like(cb.lower(line.get("nameSnapshot")), pattern))));
+                Predicate partMatch = cb.exists(sub);
+
+                predicates.add(cb.or(soNumberLike, whNameLike, whCodeLike, partMatch));
+            }
+
+            return cb.and(predicates.toArray(new Predicate[0]));
+        };
+    }
+}

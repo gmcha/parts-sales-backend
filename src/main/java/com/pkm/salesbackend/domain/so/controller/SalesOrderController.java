@@ -4,7 +4,9 @@ import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderLineResponse;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderListResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderSearchCondition;
 import com.pkm.salesbackend.domain.so.service.SalesOrderLineService;
 import com.pkm.salesbackend.domain.so.service.SalesOrderService;
 import com.pkm.salesbackend.global.common.PageResponse;
@@ -32,11 +34,26 @@ public class SalesOrderController {
 
     @Operation(
             summary = "SalesOrder 목록 조회(테스트용)",
-            description = "발주 요청 전체를 오프셋 페이지네이션으로 조회한다. (디버그/임시 엔드포인트)")
+            description = "발주 전체를 원본 SalesOrderResponse로 오프셋 페이징 조회한다. (디버그/임시 엔드포인트)")
     @GetMapping("/salesorders")
     public ResponseEntity<PageResponse<SalesOrderResponse>> getSalesOrderList(
             @ParameterObject @PageableDefault(size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
         return ResponseEntity.ok(salesOrderService.getSalesOrderList(pageable));
+    }
+
+    @Operation(
+            summary = "발주 요청 목록 조회 [본사/지점 공통]",
+            description = "발주 요청 목록을 오프셋 페이징으로 조회한다. "
+                    + "본사(ADMIN·HQ_*)는 전체 지점 조회 + branchCode 필터 가능, "
+                    + "지점(BRANCH_*)은 서버가 자기 지점으로 강제 한정한다. "
+                    + "기간(requestedAt 기준)은 기본 90일, 최대 365일.")
+    @GetMapping("/api/sales-orders")
+    public ResponseEntity<PageResponse<SalesOrderListResponse>> getSalesOrders(
+            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
+            @RequestHeader("X-User-Sub") String userSub,
+            @ParameterObject SalesOrderSearchCondition condition,
+            @ParameterObject @PageableDefault(size = 20, sort = "requestedAt", direction = Sort.Direction.DESC) Pageable pageable) {
+        return ResponseEntity.ok(salesOrderService.getSalesOrders(userSub, condition, pageable));
     }
 
     @Operation(

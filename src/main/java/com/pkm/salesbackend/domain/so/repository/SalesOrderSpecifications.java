@@ -14,7 +14,17 @@ import java.util.List;
 /** 발주 요청 목록 조회용 동적 조건 빌더. */
 public final class SalesOrderSpecifications {
 
+    private static final char ESCAPE_CHAR = '\\';
+
     private SalesOrderSpecifications() {}
+
+    /** LIKE 패턴의 특수문자(\, %, _)를 리터럴로 이스케이프. ESCAPE_CHAR와 함께 사용. */
+    private static String escapeLike(String input) {
+        return input
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
+    }
 
     /**
      * @param forcedWarehouseCode 지점 사용자면 강제 창고코드(null 아님), 본사면 null
@@ -57,11 +67,12 @@ public final class SalesOrderSpecifications {
 
             // 통합 검색 — 요청번호 / 지점명·코드 / 부품(sku·명, 라인 서브쿼리)
             if (keyword != null && !keyword.isBlank()) {
-                String pattern = "%" + keyword.toLowerCase() + "%";
+                // LIKE 특수문자(%, _, 이스케이프 문자 \) 이스케이프 후 ESCAPE 절 적용 — 와일드카드 오인 방지
+                String pattern = "%" + escapeLike(keyword.toLowerCase()) + "%";
 
-                Predicate soNumberLike = cb.like(cb.lower(root.get("soNumber")), pattern);
-                Predicate whNameLike = cb.like(cb.lower(root.get("fromWarehouseName")), pattern);
-                Predicate whCodeLike = cb.like(cb.lower(root.get("fromWarehouseCode")), pattern);
+                Predicate soNumberLike = cb.like(cb.lower(root.get("soNumber")), pattern, ESCAPE_CHAR);
+                Predicate whNameLike = cb.like(cb.lower(root.get("fromWarehouseName")), pattern, ESCAPE_CHAR);
+                Predicate whCodeLike = cb.like(cb.lower(root.get("fromWarehouseCode")), pattern, ESCAPE_CHAR);
 
                 Subquery<String> sub = query.subquery(String.class);
                 var line = sub.from(SalesOrderLine.class);
@@ -69,8 +80,8 @@ public final class SalesOrderSpecifications {
                         .where(cb.and(
                                 cb.equal(line.get("soNumber"), root.get("soNumber")),
                                 cb.or(
-                                        cb.like(cb.lower(line.get("sku")), pattern),
-                                        cb.like(cb.lower(line.get("nameSnapshot")), pattern))));
+                                        cb.like(cb.lower(line.get("sku")), pattern, ESCAPE_CHAR),
+                                        cb.like(cb.lower(line.get("nameSnapshot")), pattern, ESCAPE_CHAR))));
                 Predicate partMatch = cb.exists(sub);
 
                 predicates.add(cb.or(soNumberLike, whNameLike, whCodeLike, partMatch));

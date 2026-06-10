@@ -1,6 +1,7 @@
 package com.pkm.salesbackend.global.exception;
 
 import com.pkm.salesbackend.domain.so.exception.ForbiddenRoleException;
+import com.pkm.salesbackend.domain.so.exception.InvalidRequestException;
 import com.pkm.salesbackend.domain.so.exception.InvalidSalesOrderException;
 import com.pkm.salesbackend.domain.so.exception.ItemNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.SalesOrderNotFoundException;
@@ -64,11 +65,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return handleExceptionInternal(ex, problem, headers, HttpStatus.BAD_REQUEST, request);
     }
 
-    // 400 — 잘못된 요청 파라미터(기간 초과 등). 프론트 분기 코드라 명시.
-    @ExceptionHandler(IllegalArgumentException.class)
-    public ProblemDetail handleIllegalArgument(IllegalArgumentException e) {
+    // 400 — 잘못된 요청 파라미터(기간 초과·페이지 크기 등). @Valid 검증과 구분되는 Sales 도메인 입력 오류.
+    // COMMON_INVALID_INPUT은 @Valid 전용이므로 SO_INVALID_INPUT 사용(에러표준 §5 prefix 규칙).
+    // IllegalArgumentException은 잡지 않는다(프로그래밍 오류를 400으로 둔갑시키지 않기 위해).
+    @ExceptionHandler(InvalidRequestException.class)
+    public ProblemDetail handleInvalidRequest(InvalidRequestException e) {
         return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage()),
-                "COMMON_INVALID_INPUT");
+                "SO_INVALID_INPUT");
     }
 
     @ExceptionHandler(SalesOrderNotFoundException.class)

@@ -16,6 +16,7 @@ import com.pkm.salesbackend.domain.so.repository.SalesOrderRepository;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderSpecifications;
 import com.pkm.salesbackend.global.common.PageResponse;
 import com.pkm.salesbackend.domain.so.exception.ForbiddenRoleException;
+import com.pkm.salesbackend.domain.so.exception.InvalidRequestException;
 import com.pkm.salesbackend.domain.so.exception.InvalidSalesOrderException;
 import com.pkm.salesbackend.domain.so.exception.ItemNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.SalesOrderNotFoundException;
@@ -79,7 +80,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
         // 0. 페이지 크기 화이트리스트 강제
         if (!ALLOWED_PAGE_SIZES.contains(pageable.getPageSize())) {
-            throw new IllegalArgumentException("페이지 크기는 " + ALLOWED_PAGE_SIZES + " 중 하나여야 합니다.");
+            throw new InvalidRequestException("페이지 크기는 " + ALLOWED_PAGE_SIZES + " 중 하나여야 합니다.");
         }
 
         // 1. 요청자 권한 → 조회 범위 결정 (지점은 자기 창고 강제, 본사는 전체 + 선택적 지점 필터)
@@ -103,10 +104,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         LocalDate endDate = cond.endDate() != null ? cond.endDate() : today;
         LocalDate startDate = cond.startDate() != null ? cond.startDate() : endDate.minusDays(DEFAULT_RANGE_DAYS);
         if (startDate.isAfter(endDate)) {
-            throw new IllegalArgumentException("조회 시작일이 종료일보다 늦습니다.");
+            throw new InvalidRequestException("조회 시작일이 종료일보다 늦습니다.");
         }
         if (ChronoUnit.DAYS.between(startDate, endDate) > MAX_RANGE_DAYS) {
-            throw new IllegalArgumentException("조회 기간은 최대 " + MAX_RANGE_DAYS + "일까지 가능합니다.");
+            throw new InvalidRequestException("조회 기간은 최대 " + MAX_RANGE_DAYS + "일까지 가능합니다.");
         }
         OffsetDateTime startInclusive = startDate.atStartOfDay().atOffset(KST);
         OffsetDateTime endExclusive = endDate.plusDays(1).atStartOfDay().atOffset(KST);

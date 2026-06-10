@@ -7,11 +7,16 @@ import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderLineRequest;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderListResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderSearchCondition;
+import com.pkm.salesbackend.domain.so.repository.SalesOrderLineAggregate;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderLineRepository;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderRepository;
+import com.pkm.salesbackend.domain.so.repository.SalesOrderSpecifications;
 import com.pkm.salesbackend.global.common.PageResponse;
 import com.pkm.salesbackend.domain.so.exception.ForbiddenRoleException;
+import com.pkm.salesbackend.domain.so.exception.InvalidRequestException;
 import com.pkm.salesbackend.domain.so.exception.InvalidSalesOrderException;
 import com.pkm.salesbackend.domain.so.exception.ItemNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.SalesOrderNotFoundException;
@@ -24,12 +29,16 @@ import com.pkm.salesbackend.infrastructure.user.dto.UserInfo;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.Year;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -51,10 +60,78 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private final SalesItemClient salesItemClient;
     private final SalesInventoryClient salesInventoryClient;
 
+    private static final ZoneOffset KST = ZoneOffset.ofHours(9);
+    private static final int DEFAULT_RANGE_DAYS = 90;
+    private static final long MAX_RANGE_DAYS = 365;
+
     @Override
     public PageResponse<SalesOrderResponse> getSalesOrderList(Pageable pageable) {
         Page<SalesOrder> page = salesOrderRepository.findAll(pageable);
         return PageResponse.of(page.map(SalesOrderResponse::from));
+    }
+
+    @Override
+    public PageResponse<SalesOrderListResponse> getSalesOrders(
+            String userSub, SalesOrderSearchCondition condition, Pageable pageable) {
+
+        SalesOrderSearchCondition cond = condition != null
+                ? condition
+                : new SalesOrderSearchCondition(null, null, null, null, null);
+
+        // 0. 페이지 크기 화이트리스트 강제
+        if (!ALLOWED_PAGE_SIZES.contains(pageable.getPageSize())) {
+            throw new InvalidRequestException("페이지 크기는 " + ALLOWED_PAGE_SIZES + " 중 하나여야 합니다.");
+        }
+
+        // 1. 요청자 권한 → 조회 범위 결정 (지점은 자기 창고 강제, 본사는 전체 + 선택적 지점 필터)
+        UserInfo user = salesUserClient.findBySub(userSub)
+                .orElseThrow(() -> new UserNotFoundException(userSub));
+        String forcedWarehouseCode = null;
+        String branchCodeFilter = null;
+        List<Status> excludedStatuses;
+        if (HQ_ROLES.contains(user.role())) {
+            branchCodeFilter = cond.branchCode();            // 본사(ADMIN·HQ_*) — 전체 조회 + 선택적 지점 필터
+            excludedStatuses = HQ_HIDDEN_STATUSES;           // 본사는 DRAFT(지점 임시저장)·CANCELED를 볼 수 없음
+        } else if (BRANCH_ROLES.contains(user.role())) {
+            forcedWarehouseCode = user.tenancyId();          // 지점 — 자기 창고로 강제, 파라미터 branchCode 무시
+            excludedStatuses = List.of();
+        } else {
+            throw new ForbiddenRoleException("발주 요청 목록 조회 권한이 없습니다.");
+        }
+
+        // 2. 기간 — 기본 90일 전~오늘, 최대 365일
+        LocalDate today = LocalDate.now(clock);
+        LocalDate endDate = cond.endDate() != null ? cond.endDate() : today;
+        LocalDate startDate = cond.startDate() != null ? cond.startDate() : endDate.minusDays(DEFAULT_RANGE_DAYS);
+        if (startDate.isAfter(endDate)) {
+            throw new InvalidRequestException("조회 시작일이 종료일보다 늦습니다.");
+        }
+        if (ChronoUnit.DAYS.between(startDate, endDate) > MAX_RANGE_DAYS) {
+            throw new InvalidRequestException("조회 기간은 최대 " + MAX_RANGE_DAYS + "일까지 가능합니다.");
+        }
+        OffsetDateTime startInclusive = startDate.atStartOfDay().atOffset(KST);
+        OffsetDateTime endExclusive = endDate.plusDays(1).atStartOfDay().atOffset(KST);
+
+        // 3. 동적 조건 + 페이징 조회
+        Specification<SalesOrder> spec = SalesOrderSpecifications.search(
+                cond.keyword(), cond.statuses(), forcedWarehouseCode, branchCodeFilter,
+                startInclusive, endExclusive, excludedStatuses);
+        Page<SalesOrder> page = salesOrderRepository.findAll(spec, pageable);
+
+        // 4. 라인 집계(itemCount·totalQuantity) — 페이지 soNumber들만 1쿼리로
+        List<String> soNumbers = page.getContent().stream().map(SalesOrder::getSoNumber).toList();
+        Map<String, SalesOrderLineAggregate> aggMap = soNumbers.isEmpty()
+                ? Map.of()
+                : salesOrderLineRepository.aggregateBySoNumbers(soNumbers).stream()
+                        .collect(Collectors.toMap(SalesOrderLineAggregate::getSoNumber, a -> a));
+
+        Page<SalesOrderListResponse> mapped = page.map(o -> {
+            SalesOrderLineAggregate agg = aggMap.get(o.getSoNumber());
+            long itemCount = agg != null ? agg.getItemCount() : 0L;
+            long totalQuantity = agg != null ? agg.getTotalQuantity() : 0L;
+            return SalesOrderListResponse.of(o, itemCount, totalQuantity);
+        });
+        return PageResponse.of(mapped);
     }
 
     @Override
@@ -216,6 +293,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
     // ── 공통 해소 헬퍼 ─────────────────────────────────────────
     private static final Set<String> BRANCH_ROLES = Set.of("BRANCH_STAFF", "BRANCH_MANAGER");
+    private static final Set<String> HQ_ROLES = Set.of("ADMIN", "HQ_MANAGER", "HQ_STAFF");
+    private static final List<Status> HQ_HIDDEN_STATUSES = List.of(Status.DRAFT, Status.CANCELED);
+    private static final Set<Integer> ALLOWED_PAGE_SIZES = Set.of(10, 20, 50);
 
     /** 요청자를 조회하고 지점 사용자 권한을 검증한다. forbiddenMessage는 호출 맥락별로 전달. */
     private UserInfo requireBranchUser(String userSub, String forbiddenMessage) {
@@ -264,7 +344,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
     // ── soNumber 채번 ────────────────────────────────────────────
     private String generateSoNumber() {
-        int year = Year.now().getValue();
+        int year = Year.now(clock).getValue();
         String prefix = "SO-" + year + "-";
         return salesOrderRepository.findLatestSoNumberByPrefix(prefix)
                 .map(latest -> {

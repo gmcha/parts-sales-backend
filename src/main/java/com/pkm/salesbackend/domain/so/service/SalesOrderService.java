@@ -3,11 +3,17 @@ package com.pkm.salesbackend.domain.so.service;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderListResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderSearchCondition;
 import com.pkm.salesbackend.global.common.PageResponse;
 import org.springframework.data.domain.Pageable;
 
 public interface SalesOrderService {
+    PageResponse<SalesOrderListResponse> getSalesOrders(
+            String userSub, SalesOrderSearchCondition condition, Pageable pageable);
+
+    /** 테스트/디버그용 — 발주 전체를 원본 SalesOrderResponse로 덤프. */
     PageResponse<SalesOrderResponse> getSalesOrderList(Pageable pageable);
 
     SalesOrderFormResponse getCreateForm(String userSub);

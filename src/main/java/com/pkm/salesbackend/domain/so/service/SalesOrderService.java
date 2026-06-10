@@ -10,5 +10,5 @@ public interface SalesOrderService {
 
     SalesOrderResponse createSalesOrder(String userSub, SalesOrderCreateRequest request);
 
-    SalesOrderResponse submitSalesOrder(String userSub, Long id);
+    SalesOrderResponse submitSalesOrder(String userSub, String soNumber);
 }

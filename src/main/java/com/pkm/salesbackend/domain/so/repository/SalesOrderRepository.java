@@ -11,4 +11,6 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
 
     @Query("SELECT so.soNumber FROM SalesOrder so WHERE so.soNumber LIKE :prefix% ORDER BY so.soNumber DESC LIMIT 1")
     Optional<String> findLatestSoNumberByPrefix(@Param("prefix") String prefix);
+
+    Optional<SalesOrder> findBySoNumber(String soNumber);
 }

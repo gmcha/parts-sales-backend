@@ -49,11 +49,11 @@ public class SalesOrderController {
                 .body(response);
     }
 
-    @PatchMapping("/api/sales-orders/{id}/submit")
+    @PatchMapping("/api/sales-orders/{soNumber}/submit")
     public ResponseEntity<SalesOrderResponse> submitSalesOrder(
             @RequestHeader("X-User-Sub") String userSub,
-            @PathVariable Long id) {
+            @PathVariable String soNumber) {
 
-        return ResponseEntity.ok(salesOrderService.submitSalesOrder(userSub, id));
+        return ResponseEntity.ok(salesOrderService.submitSalesOrder(userSub, soNumber));
     }
 }

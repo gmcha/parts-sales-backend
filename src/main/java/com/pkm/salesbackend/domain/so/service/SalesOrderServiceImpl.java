@@ -127,17 +127,17 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
     @Override
     @Transactional
-    public SalesOrderResponse submitSalesOrder(String userSub, Long id) {
+    public SalesOrderResponse submitSalesOrder(String userSub, String soNumber) {
         // 1. 요청자 확인 — BRANCH_MANAGER만 가능
         UserInfo user = salesUserClient.findBySub(userSub)
                 .orElseThrow(() -> new UserNotFoundException(userSub));
         validateRole(user, "BRANCH_MANAGER", "발주 요청 제출은 BRANCH_MANAGER만 가능합니다.");
 
         // 2. DRAFT 조회 및 상태 확인
-        SalesOrder order = salesOrderRepository.findById(id)
-                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: id=" + id));
+        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
         if (order.getStatus() != Status.DRAFT) {
-            throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 제출할 수 있습니다: id=" + id + ", 현재 상태=" + order.getStatus());
+            throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 제출할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
         }
 
         // 3. 라인 검증 — 1개 이상, 50개 이하, SKU 중복 없음

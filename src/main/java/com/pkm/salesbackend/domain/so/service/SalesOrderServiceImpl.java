@@ -140,6 +140,11 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 제출할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
         }
 
+        // 2-1. 창고 소속 검증 — 제출 매니저의 tenancyId(=창고코드)가 DRAFT의 출고 창고와 일치해야 함 (타 지점 DRAFT 제출 차단)
+        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 제출할 수 있습니다.");
+        }
+
         // 3. 라인 검증 — 1개 이상, 50개 이하, SKU 중복 없음
         List<SalesOrderLine> lines = salesOrderLineRepository.findBySoNumber(order.getSoNumber());
         validateRequestedLines(lines);

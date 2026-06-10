@@ -1,6 +1,6 @@
 package com.pkm.salesbackend.domain.so.dto;
 
-import com.pkm.salesbackend.domain.so.domain.SalesOrderLine;
+import com.pkm.salesbackend.domain.so.entity.SalesOrderLine;
 import lombok.Builder;
 
 import java.time.OffsetDateTime;

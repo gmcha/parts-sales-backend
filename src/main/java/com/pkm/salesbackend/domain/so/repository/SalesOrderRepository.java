@@ -1,6 +1,6 @@
 package com.pkm.salesbackend.domain.so.repository;
 
-import com.pkm.salesbackend.domain.so.domain.SalesOrder;
+import com.pkm.salesbackend.domain.so.entity.SalesOrder;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;

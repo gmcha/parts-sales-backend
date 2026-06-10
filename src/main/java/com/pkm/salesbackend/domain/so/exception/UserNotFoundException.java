@@ -1,4 +1,4 @@
-package com.pkm.salesbackend.global.exception;
+package com.pkm.salesbackend.domain.so.exception;
 
 public class UserNotFoundException extends RuntimeException {
     public UserNotFoundException(String sub) {

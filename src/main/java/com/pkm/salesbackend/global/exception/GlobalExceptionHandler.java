@@ -1,5 +1,11 @@
 package com.pkm.salesbackend.global.exception;
 
+import com.pkm.salesbackend.domain.so.exception.ForbiddenRoleException;
+import com.pkm.salesbackend.domain.so.exception.InvalidSalesOrderException;
+import com.pkm.salesbackend.domain.so.exception.ItemNotFoundException;
+import com.pkm.salesbackend.domain.so.exception.SalesOrderNotFoundException;
+import com.pkm.salesbackend.domain.so.exception.UserNotFoundException;
+import com.pkm.salesbackend.domain.so.exception.WarehouseNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;

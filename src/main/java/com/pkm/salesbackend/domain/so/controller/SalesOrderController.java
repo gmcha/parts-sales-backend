@@ -45,7 +45,7 @@ public class SalesOrderController {
 
         SalesOrderResponse response = salesOrderService.createSalesOrder(userSub, request);
         return ResponseEntity
-                .created(URI.create("/sales-orders/" + response.id()))
+                .created(URI.create("/api/sales-orders/" + response.soNumber()))
                 .body(response);
     }
 

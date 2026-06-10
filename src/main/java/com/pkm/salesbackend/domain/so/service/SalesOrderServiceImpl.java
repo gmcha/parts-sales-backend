@@ -60,14 +60,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     public SalesOrderFormResponse getCreateForm(String userSub) {
         // 발주 등록 폼 진입 — 요청자(지점 사용자)의 소속 창고를 서버가 결정해 미리 채운다 (생성과 동일 권한).
-        UserInfo user = salesUserClient.findBySub(userSub)
-                .orElseThrow(() -> new UserNotFoundException(userSub));
-        validateRole(user, Set.of("BRANCH_STAFF", "BRANCH_MANAGER"), "발주 요청 등록은 지점 사용자만 가능합니다.");
-
-        String fromWarehouseCode = user.tenancyId();
-        WarehouseInfo warehouse = salesInventoryClient.findWarehouseByCode(fromWarehouseCode)
-                .filter(w -> w.active())
-                .orElseThrow(() -> new WarehouseNotFoundException(fromWarehouseCode));
+        UserInfo user = requireBranchUser(userSub, "발주 요청 등록은 지점 사용자만 가능합니다.");
+        WarehouseInfo warehouse = resolveActiveWarehouse(user.tenancyId());
 
         return new SalesOrderFormResponse(warehouse.code(), warehouse.name());
     }
@@ -75,9 +69,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     public SalesOrderDetailResponse getSalesOrderDetail(String userSub, String soNumber) {
         // 지점용 상세 조회 — 지점 사용자만, 본인 소속 창고의 발주만 열람 가능.
-        UserInfo user = salesUserClient.findBySub(userSub)
-                .orElseThrow(() -> new UserNotFoundException(userSub));
-        validateRole(user, Set.of("BRANCH_STAFF", "BRANCH_MANAGER"), "지점 발주 요청 조회는 지점 사용자만 가능합니다.");
+        UserInfo user = requireBranchUser(userSub, "지점 발주 요청 조회는 지점 사용자만 가능합니다.");
 
         SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                 .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
@@ -109,9 +101,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Transactional
     public SalesOrderResponse createSalesOrder(String userSub, SalesOrderCreateRequest request) {
         // 1. 요청자 정보 조회 — DRAFT는 BRANCH_STAFF·BRANCH_MANAGER만 가능
-        UserInfo user = salesUserClient.findBySub(userSub)
-                .orElseThrow(() -> new UserNotFoundException(userSub));
-        validateRole(user, Set.of("BRANCH_STAFF", "BRANCH_MANAGER"), "임시저장은 지점 사용자만 가능합니다.");
+        UserInfo user = requireBranchUser(userSub, "임시저장은 지점 사용자만 가능합니다.");
 
         List<SalesOrderLineRequest> lines = request.lines() != null ? request.lines() : List.of();
 
@@ -119,9 +109,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         String fromWarehouseCode = user.tenancyId();
 
         // 3. 창고 존재·활성 검증 + 창고명 스냅샷 확보 (이력 테이블이므로 DRAFT 생성 시점에 백엔드가 직접 조회해 기록)
-        WarehouseInfo warehouse = salesInventoryClient.findWarehouseByCode(fromWarehouseCode)
-                .filter(w -> w.active())
-                .orElseThrow(() -> new WarehouseNotFoundException(fromWarehouseCode));
+        WarehouseInfo warehouse = resolveActiveWarehouse(fromWarehouseCode);
 
         // 4. SKU 존재·활성 검증 + 부품 스냅샷 확보 (프론트가 보낸 값이 아닌, 백엔드가 직접 조회한 값으로 기록)
         Map<String, ItemInfo> itemMap = Map.of();
@@ -214,9 +202,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         });
 
         // 5. 창고명 실시간 조회 + totalAmount 계산 후 SalesOrder에 반영
-        WarehouseInfo warehouse = salesInventoryClient.findWarehouseByCode(order.getFromWarehouseCode())
-                .filter(w -> w.active())
-                .orElseThrow(() -> new WarehouseNotFoundException(order.getFromWarehouseCode()));
+        WarehouseInfo warehouse = resolveActiveWarehouse(order.getFromWarehouseCode());
         long totalAmount = lines.stream()
                 .mapToLong(l -> (long) itemMap.get(l.getSku()).unitPrice() * l.getQuantity())
                 .sum();
@@ -226,6 +212,24 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         order.submit(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
 
         return SalesOrderResponse.from(order);
+    }
+
+    // ── 공통 해소 헬퍼 ─────────────────────────────────────────
+    private static final Set<String> BRANCH_ROLES = Set.of("BRANCH_STAFF", "BRANCH_MANAGER");
+
+    /** 요청자를 조회하고 지점 사용자 권한을 검증한다. forbiddenMessage는 호출 맥락별로 전달. */
+    private UserInfo requireBranchUser(String userSub, String forbiddenMessage) {
+        UserInfo user = salesUserClient.findBySub(userSub)
+                .orElseThrow(() -> new UserNotFoundException(userSub));
+        validateRole(user, BRANCH_ROLES, forbiddenMessage);
+        return user;
+    }
+
+    /** 창고를 조회하고 활성 상태를 검증한다. 없거나 비활성이면 WarehouseNotFoundException. */
+    private WarehouseInfo resolveActiveWarehouse(String warehouseCode) {
+        return salesInventoryClient.findWarehouseByCode(warehouseCode)
+                .filter(WarehouseInfo::active)
+                .orElseThrow(() -> new WarehouseNotFoundException(warehouseCode));
     }
 
     // ── 역할 검증 ──────────────────────────────────────────────

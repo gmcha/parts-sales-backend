@@ -1,9 +1,26 @@
 package com.pkm.salesbackend.domain.so.service;
 
+import com.pkm.salesbackend.infrastructure.inventory.dto.StockInfo;
 import com.pkm.salesbackend.infrastructure.inventory.dto.WarehouseInfo;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 
+import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
 
 public interface SalesInventoryClient {
     Optional<WarehouseInfo> findWarehouseByCode(String code);
+
+    /**
+     * 특정 창고의 여러 SKU 재고를 한 번에 조회 (N+1 방지). key = sku.
+     *
+     * <p>계약(전제조건): {@code warehouseCode}·{@code skus} 모두 not null,
+     * {@code skus}는 비어 있지 않고 각 원소도 not null이어야 한다. 위반 시 구현체가 거부한다.
+     *
+     * <p>반환: 요청한 모든 sku에 대해 항목을 채운다. 해당 창고에 재고 행이 없으면 0(Stock DEFAULT)으로 반환.
+     */
+    Map<String, StockInfo> findStocks(
+            @NotNull String warehouseCode,
+            @NotEmpty Collection<@NotNull String> skus);
 }

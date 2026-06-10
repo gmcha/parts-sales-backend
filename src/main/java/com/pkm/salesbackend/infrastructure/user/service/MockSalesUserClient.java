@@ -23,7 +23,7 @@ public class MockSalesUserClient implements SalesUserClient {
             "HQ002", new UserInfo("HQ002", "HQ002", "박철수", "HQ_STAFF",       "HQ",     "HQ"),
             "BR001", new UserInfo("BR001", "BR001", "이상철", "BRANCH_MANAGER", "BRANCH", "WH-BR-001"),
             "BR002", new UserInfo("BR002", "BR002", "정민수", "BRANCH_STAFF",   "BRANCH", "WH-BR-001"),
-            "BR003", new UserInfo("BR003", "BR003", "한미영", "BRANCH_STAFF",   "BRANCH", "WH-BR-001")
+            "BR003", new UserInfo("BR003", "BR003", "한미영", "BRANCH_STAFF",   "BRANCH", "WH-BR-002")
     );
 
     @Override

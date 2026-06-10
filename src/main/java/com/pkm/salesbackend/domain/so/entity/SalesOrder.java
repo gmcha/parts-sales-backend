@@ -1,5 +1,6 @@
 package com.pkm.salesbackend.domain.so.entity;
 
+import com.pkm.salesbackend.domain.so.exception.InvalidSalesOrderException;
 import com.pkm.salesbackend.global.common.BaseTime;
 import jakarta.persistence.*;
 import lombok.*;
@@ -68,6 +69,11 @@ public class SalesOrder extends BaseTime {
     }
 
     public void submit(String employeeNumber, String name, OffsetDateTime now) {
+        // 불변식: DRAFT만 REQUESTED로 전이 가능. 이미 제출/이후 단계의 주문을 되돌리지 못하게 막는다.
+        if (this.status != Status.DRAFT) {
+            throw new InvalidSalesOrderException(
+                    "DRAFT 상태인 발주 요청만 제출할 수 있습니다: 현재 상태=" + this.status);
+        }
         this.status = Status.REQUESTED;
         this.requestedBy = employeeNumber;
         this.requestedName = name;

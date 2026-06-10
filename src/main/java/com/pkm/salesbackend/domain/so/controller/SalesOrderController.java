@@ -1,6 +1,7 @@
 package com.pkm.salesbackend.domain.so.controller;
 
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderLineResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
@@ -55,6 +56,14 @@ public class SalesOrderController {
         return ResponseEntity
                 .created(URI.create("/api/sales-orders/" + response.soNumber()))
                 .body(response);
+    }
+
+    @GetMapping("/api/sales-orders/{soNumber}")
+    public ResponseEntity<SalesOrderDetailResponse> getSalesOrderDetail(
+            @RequestHeader("X-User-Sub") String userSub,
+            @PathVariable String soNumber) {
+
+        return ResponseEntity.ok(salesOrderService.getSalesOrderDetail(userSub, soNumber));
     }
 
     @PatchMapping("/api/sales-orders/{soNumber}/submit")

@@ -56,10 +56,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     @Transactional
     public SalesOrderResponse createSalesOrder(String userSub, SalesOrderCreateRequest request) {
-        // 1. 요청자 정보 조회 — DRAFT는 BRANCH_STAFF만 가능
+        // 1. 요청자 정보 조회 — DRAFT는 BRANCH_STAFF·BRANCH_MANAGER만 가능
         UserInfo user = salesUserClient.findBySub(userSub)
                 .orElseThrow(() -> new UserNotFoundException(userSub));
-        validateRole(user, "BRANCH_STAFF", "임시저장은 BRANCH_STAFF만 가능합니다.");
+        validateRole(user, Set.of("BRANCH_STAFF", "BRANCH_MANAGER"), "임시저장은 지점 사용자만 가능합니다.");
 
         List<SalesOrderLineRequest> lines = request.lines() != null ? request.lines() : List.of();
 
@@ -174,6 +174,12 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     // ── 역할 검증 ──────────────────────────────────────────────
     private void validateRole(UserInfo user, String requiredRole, String message) {
         if (!requiredRole.equals(user.role())) {
+            throw new ForbiddenRoleException(message);
+        }
+    }
+
+    private void validateRole(UserInfo user, Set<String> allowedRoles, String message) {
+        if (!allowedRoles.contains(user.role())) {
             throw new ForbiddenRoleException(message);
         }
     }

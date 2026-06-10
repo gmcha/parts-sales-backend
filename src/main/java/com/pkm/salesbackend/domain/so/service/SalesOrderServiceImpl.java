@@ -31,6 +31,7 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.Year;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -92,7 +93,13 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         Map<String, StockInfo> stockBySku = Map.of();
         if (!lines.isEmpty()) {
             Set<String> skus = lines.stream().map(SalesOrderLine::getSku).collect(Collectors.toSet());
-            stockBySku = salesInventoryClient.findStocks(order.getFromWarehouseCode(), skus);
+            Map<String, StockInfo> fetched = salesInventoryClient.findStocks(order.getFromWarehouseCode(), skus);
+            // 구현체가 부분 맵을 줘도 NPE 없도록 요청한 모든 sku를 0(DEFAULT)으로 정규화.
+            Map<String, StockInfo> normalized = new HashMap<>();
+            for (String sku : skus) {
+                normalized.put(sku, fetched.getOrDefault(sku, new StockInfo(sku, 0, 0)));
+            }
+            stockBySku = normalized;
         }
 
         return SalesOrderDetailResponse.of(order, lines, stockBySku);

@@ -252,6 +252,91 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
     @Override
     @Transactional
+    public SalesOrderResponse updateDraft(String userSub, String soNumber, SalesOrderCreateRequest request) {
+        // 1. 요청자 — 생성과 동일하게 지점 사용자(BRANCH_*)만
+        UserInfo user = requireBranchUser(userSub, "임시저장 수정은 지점 사용자만 가능합니다.");
+
+        // 2. 대상 DRAFT 조회 + 상태·소속 검증 (타 지점 DRAFT 수정 차단)
+        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+        if (order.getStatus() != Status.DRAFT) {
+            throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 수정할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
+        }
+        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 수정할 수 있습니다.");
+        }
+
+        List<SalesOrderLineRequest> reqLines = request.lines() != null ? request.lines() : List.of();
+
+        // 3. 기존 라인 스냅샷 재사용 맵 — 수정되지 않는(기존에 있던) sku는 스냅샷을 새로 조회하지 않는다.
+        List<SalesOrderLine> existing = salesOrderLineRepository.findBySoNumber(soNumber);
+        Map<String, SalesOrderLine> existingBySku = existing.stream()
+                .collect(Collectors.toMap(SalesOrderLine::getSku, l -> l, (a, b) -> a));
+
+        // 4. 신규 sku만 부품 조회 — 새로 들어온 라인만 존재·활성 검증 + 스냅샷 확보
+        Set<String> newSkus = reqLines.stream()
+                .map(SalesOrderLineRequest::sku)
+                .filter(sku -> !existingBySku.containsKey(sku))
+                .collect(Collectors.toSet());
+        Map<String, ItemInfo> itemMap = Map.of();
+        if (!newSkus.isEmpty()) {
+            itemMap = salesItemClient.findBySkus(newSkus);
+            for (String sku : newSkus) {
+                if (!itemMap.containsKey(sku)) throw new ItemNotFoundException(sku);
+                if (!itemMap.get(sku).active()) throw new InvalidSalesOrderException("비활성 부품은 주문할 수 없습니다: sku=" + sku);
+            }
+        }
+
+        // 5. 라인 재구성 — 기존 sku는 기존 스냅샷 재사용(가격/명/단위), 신규 sku는 조회한 스냅샷 사용.
+        //    totalAmount는 전 라인의 스냅샷 단가 × 수량으로 정확히 재계산한다.
+        List<SalesOrderLine> newLines = new ArrayList<>();
+        long totalAmount = 0L;
+        for (int i = 0; i < reqLines.size(); i++) {
+            SalesOrderLineRequest lineReq = reqLines.get(i);
+            SalesOrderLine prev = existingBySku.get(lineReq.sku());
+            String nameSnapshot;
+            int unitPriceSnapshot;
+            String unitSnapshot;
+            if (prev != null) {
+                nameSnapshot = prev.getNameSnapshot();
+                unitPriceSnapshot = prev.getUnitPriceSnapshot();
+                unitSnapshot = prev.getUnitSnapshot();
+            } else {
+                ItemInfo item = itemMap.get(lineReq.sku());
+                nameSnapshot = item.name();
+                unitPriceSnapshot = item.unitPrice();
+                unitSnapshot = item.unit();
+            }
+            newLines.add(SalesOrderLine.builder()
+                    .soNumber(soNumber)
+                    .lineNo((long) (i + 1))
+                    .sku(lineReq.sku())
+                    .nameSnapshot(nameSnapshot)
+                    .unitPriceSnapshot(unitPriceSnapshot)
+                    .unitSnapshot(unitSnapshot)
+                    .quantity(lineReq.quantity())
+                    .build());
+            totalAmount += (long) unitPriceSnapshot * lineReq.quantity();
+        }
+
+        // 6. 기존 라인 전체 교체
+        // (so_number, line_no) UNIQUE 제약이 있어, 한 flush 안에서 INSERT(신규)가 DELETE(기존)보다 먼저 실행되면
+        // line_no가 겹쳐 충돌한다. 삭제를 먼저 flush해 DB에 반영한 뒤 신규 라인을 INSERT한다.
+        salesOrderLineRepository.deleteAll(existing);
+        salesOrderLineRepository.flush();
+        if (!newLines.isEmpty()) {
+            salesOrderLineRepository.saveAll(newLines);
+        }
+
+        // 7. 헤더 갱신(note·totalAmount) + 라인만 바뀌어도 updatedAt이 갱신되도록 명시적 touch.
+        order.updateDraft(request.note(), totalAmount);
+        order.touch(OffsetDateTime.now(clock));
+
+        return SalesOrderResponse.from(order);
+    }
+
+    @Override
+    @Transactional
     public SalesOrderResponse submitSalesOrder(String userSub, String soNumber) {
         // 1. 요청자 확인 — BRANCH_MANAGER만 가능
         UserInfo user = salesUserClient.findBySub(userSub)

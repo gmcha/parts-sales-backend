@@ -63,6 +63,14 @@ public class SalesOrder extends BaseTime {
     @Column(columnDefinition = "TEXT")
     private String rejectNote;
 
+    /**
+     * 라인 등 연관 행만 수정되어 SalesOrder 자신은 변경되지 않은 트랜잭션에서,
+     * 목록 정렬·기간 필터(updatedAt 기준)에 반영되도록 updatedAt을 강제 갱신한다.
+     */
+    public void touch(OffsetDateTime now) {
+        markUpdated(now);
+    }
+
     public void applySubmitSnapshot(String warehouseName, long totalAmount) {
         this.fromWarehouseName = warehouseName;
         this.totalAmount = totalAmount;

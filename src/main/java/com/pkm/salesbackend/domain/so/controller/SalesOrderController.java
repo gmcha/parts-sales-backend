@@ -46,13 +46,14 @@ public class SalesOrderController {
             description = "발주 요청 목록을 오프셋 페이징으로 조회한다. "
                     + "본사(ADMIN·HQ_*)는 전체 지점 조회 + branchCode 필터 가능, "
                     + "지점(BRANCH_*)은 서버가 자기 지점으로 강제 한정한다. "
-                    + "기간(requestedAt 기준)은 기본 90일, 최대 365일.")
+                    + "기간(updatedAt 기준)은 기본 90일, 최대 365일. DRAFT도 updatedAt 기준으로 포함된다. "
+                    + "정렬은 최신순(updatedAt DESC)으로 서버에서 고정되며, 클라이언트의 sort 파라미터는 무시된다.")
     @GetMapping("/api/sales-orders")
     public ResponseEntity<PageResponse<SalesOrderListResponse>> getSalesOrders(
             @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
             @RequestHeader("X-User-Sub") String userSub,
             @ParameterObject SalesOrderSearchCondition condition,
-            @ParameterObject @PageableDefault(size = 20, sort = "requestedAt", direction = Sort.Direction.DESC) Pageable pageable) {
+            @ParameterObject @PageableDefault(size = 20, sort = "updatedAt", direction = Sort.Direction.DESC) Pageable pageable) {
         return ResponseEntity.ok(salesOrderService.getSalesOrders(userSub, condition, pageable));
     }
 

@@ -18,6 +18,11 @@ public class SalesOrder extends BaseTime {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    // 낙관적 락 — DRAFT 수정/제출 등 상태 전이가 동시에 일어날 때 lost update를 차단.
+    // 커밋 시 버전이 어긋나면 ObjectOptimisticLockingFailureException → 409로 매핑된다.
+    @Version
+    private Long version;
+
     @Column(nullable = false, unique = true)
     private String soNumber;
 

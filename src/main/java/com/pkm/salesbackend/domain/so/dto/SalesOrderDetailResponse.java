@@ -27,7 +27,10 @@ public record SalesOrderDetailResponse(
             Long lineNo,
             String sku,
             String nameSnapshot,
+            Integer unitPriceSnapshot,
             String unitSnapshot,
+            Integer quantity,
+            int fulfilledQuantity,
             int currentStock,
             int safetyStock
     ) {
@@ -36,7 +39,10 @@ public record SalesOrderDetailResponse(
                     e.getLineNo(),
                     e.getSku(),
                     e.getNameSnapshot(),
+                    e.getUnitPriceSnapshot(),
                     e.getUnitSnapshot(),
+                    e.getQuantity(),
+                    e.getFulfilledQuantity() != null ? e.getFulfilledQuantity() : 0,  // 테이블 default 0
                     stock.currentStock(),
                     stock.safetyStock()
             );

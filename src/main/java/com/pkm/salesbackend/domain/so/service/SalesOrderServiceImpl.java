@@ -153,14 +153,25 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
     @Override
     public SalesOrderDetailResponse getSalesOrderDetail(String userSub, String soNumber) {
-        // 지점용 상세 조회 — 지점 사용자만, 본인 소속 창고의 발주만 열람 가능.
-        UserInfo user = requireBranchUser(userSub, "지점 발주 요청 조회는 지점 사용자만 가능합니다.");
+        // 상세 조회(본사·지점 공통). 역할에 따라 조회 범위가 다르며, 범위 밖 발주는 존재를 숨기기 위해 404로 은닉한다.
+        UserInfo user = salesUserClient.findBySub(userSub)
+                .orElseThrow(() -> new UserNotFoundException(userSub));
 
         SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                 .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
 
-        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 조회할 수 있습니다.");
+        if (HQ_ROLES.contains(user.role())) {
+            // 본사: 전체 지점 조회 가능하되 DRAFT·CANCELED는 목록과 동일하게 은닉(404).
+            if (HQ_HIDDEN_STATUSES.contains(order.getStatus())) {
+                throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
+            }
+        } else if (BRANCH_ROLES.contains(user.role())) {
+            // 지점: 본인 소속 창고만. 타 지점 발주는 존재를 숨기기 위해 404로 은닉.
+            if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+                throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
+            }
+        } else {
+            throw new ForbiddenRoleException("발주 요청 상세 조회 권한이 없습니다.");
         }
 
         List<SalesOrderLine> lines = salesOrderLineRepository.findBySoNumber(soNumber);

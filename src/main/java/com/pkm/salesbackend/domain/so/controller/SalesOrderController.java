@@ -114,7 +114,8 @@ public class SalesOrderController {
             summary = "발주 요청 상세 조회 [본사/지점 공통]",
             description = "발주 요청 1건을 상세 조회한다. 지점(BRANCH_*)은 본인 소속 창고의 발주만, "
                     + "본사(ADMIN·HQ_*)는 전체 지점을 조회하되 DRAFT·CANCELED는 제외된다. "
-                    + "조회 범위 밖의 발주는 존재를 숨기기 위해 404로 응답한다.")
+                    + "조회 범위 밖의 발주는 존재를 숨기기 위해 404로 응답한다. "
+                    + "ADMIN·HQ_*·BRANCH_* 외의 역할은 403으로 거부된다.")
     @GetMapping("/api/sales-orders/{soNumber}")
     public ResponseEntity<SalesOrderDetailResponse> getSalesOrderDetail(
             @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)

@@ -157,21 +157,27 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         UserInfo user = salesUserClient.findBySub(userSub)
                 .orElseThrow(() -> new UserNotFoundException(userSub));
 
+        // 권한 없는 역할은 발주를 조회하기 전에 차단한다 — order 로드 후에 거부하면
+        // 응답 코드(없으면 404 / 있으면 403) 차이로 발주 존재 여부가 새어나간다.
+        boolean isHq = HQ_ROLES.contains(user.role());
+        boolean isBranch = BRANCH_ROLES.contains(user.role());
+        if (!isHq && !isBranch) {
+            throw new ForbiddenRoleException("발주 요청 상세 조회 권한이 없습니다.");
+        }
+
         SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                 .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
 
-        if (HQ_ROLES.contains(user.role())) {
+        if (isHq) {
             // 본사: 전체 지점 조회 가능하되 DRAFT·CANCELED는 목록과 동일하게 은닉(404).
             if (HQ_HIDDEN_STATUSES.contains(order.getStatus())) {
                 throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
             }
-        } else if (BRANCH_ROLES.contains(user.role())) {
+        } else {
             // 지점: 본인 소속 창고만. 타 지점 발주는 존재를 숨기기 위해 404로 은닉.
             if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
                 throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
             }
-        } else {
-            throw new ForbiddenRoleException("발주 요청 상세 조회 권한이 없습니다.");
         }
 
         List<SalesOrderLine> lines = salesOrderLineRepository.findBySoNumber(soNumber);

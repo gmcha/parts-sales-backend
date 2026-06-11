@@ -28,7 +28,9 @@ import com.pkm.salesbackend.infrastructure.item.dto.ItemInfo;
 import com.pkm.salesbackend.infrastructure.user.dto.UserInfo;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -113,10 +115,16 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         OffsetDateTime endExclusive = endDate.plusDays(1).atStartOfDay().atOffset(KST);
 
         // 3. 동적 조건 + 페이징 조회
+        // 정렬은 서버 고정 — 최신순(updatedAt DESC)만 지원. 클라이언트가 보낸 sort는 무시하고
+        // page/size만 받아들인다. (정렬 옵션 확장 시 화이트리스트로 풀 예정)
+        // id DESC를 tie-breaker로 둬, updatedAt이 동일할 때도 페이지 간 순서가 결정적이게 한다(중복/누락 방지).
+        Pageable fixedPageable = PageRequest.of(
+                pageable.getPageNumber(), pageable.getPageSize(),
+                Sort.by(Sort.Direction.DESC, "updatedAt", "id"));
         Specification<SalesOrder> spec = SalesOrderSpecifications.search(
                 cond.keyword(), cond.statuses(), forcedWarehouseCode, branchCodeFilter,
                 startInclusive, endExclusive, excludedStatuses);
-        Page<SalesOrder> page = salesOrderRepository.findAll(spec, pageable);
+        Page<SalesOrder> page = salesOrderRepository.findAll(spec, fixedPageable);
 
         // 4. 라인 집계(itemCount·totalQuantity) — 페이지 soNumber들만 1쿼리로
         List<String> soNumbers = page.getContent().stream().map(SalesOrder::getSoNumber).toList();

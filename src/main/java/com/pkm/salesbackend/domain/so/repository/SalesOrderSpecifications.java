@@ -29,8 +29,8 @@ public final class SalesOrderSpecifications {
     /**
      * @param forcedWarehouseCode 지점 사용자면 강제 창고코드(null 아님), 본사면 null
      * @param branchCodeFilter    본사의 선택적 지점 필터(null 가능). forcedWarehouseCode가 있으면 무시
-     * @param startInclusive      requestedAt >= 이 시각
-     * @param endExclusive        requestedAt < 이 시각
+     * @param startInclusive      updatedAt >= 이 시각
+     * @param endExclusive        updatedAt < 이 시각
      */
     public static Specification<SalesOrder> search(
             String keyword,
@@ -44,9 +44,9 @@ public final class SalesOrderSpecifications {
         return (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
 
-            // 기간 — requestedAt 기준. DRAFT(null requestedAt)는 자연 제외.
-            predicates.add(cb.greaterThanOrEqualTo(root.get("requestedAt"), startInclusive));
-            predicates.add(cb.lessThan(root.get("requestedAt"), endExclusive));
+            // 기간 — updatedAt 기준. DRAFT(requestedAt 없음)도 updatedAt이 있어 목록에 포함된다.
+            predicates.add(cb.greaterThanOrEqualTo(root.get("updatedAt"), startInclusive));
+            predicates.add(cb.lessThan(root.get("updatedAt"), endExclusive));
 
             // 상태 다중 선택
             if (statuses != null && !statuses.isEmpty()) {

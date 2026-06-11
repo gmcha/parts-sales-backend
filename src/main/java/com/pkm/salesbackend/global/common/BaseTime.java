@@ -10,6 +10,7 @@ import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import java.time.OffsetDateTime;
+import java.util.Objects;
 
 @Getter
 @MappedSuperclass
@@ -31,7 +32,7 @@ public abstract class BaseTime {
      * <p>외부에서 직접 부르지 말고 도메인 메서드(예: {@code SalesOrder#touch})를 통해 사용한다.
      */
     protected void markUpdated(OffsetDateTime now) {
-        this.updatedAt = now;
+        this.updatedAt = Objects.requireNonNull(now, "now must not be null");
     }
 
 }

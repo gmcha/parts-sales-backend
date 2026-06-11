@@ -22,5 +22,7 @@ public interface SalesOrderService {
 
     SalesOrderResponse createSalesOrder(String userSub, SalesOrderCreateRequest request);
 
+    SalesOrderResponse updateDraft(String userSub, String soNumber, SalesOrderCreateRequest request);
+
     SalesOrderResponse submitSalesOrder(String userSub, String soNumber);
 }

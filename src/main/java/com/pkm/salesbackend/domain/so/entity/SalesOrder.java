@@ -18,6 +18,11 @@ public class SalesOrder extends BaseTime {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    // 낙관적 락 — DRAFT 수정/제출 등 상태 전이가 동시에 일어날 때 lost update를 차단.
+    // 커밋 시 버전이 어긋나면 ObjectOptimisticLockingFailureException → 409로 매핑된다.
+    @Version
+    private Long version;
+
     @Column(nullable = false, unique = true)
     private String soNumber;
 
@@ -73,6 +78,19 @@ public class SalesOrder extends BaseTime {
 
     public void applySubmitSnapshot(String warehouseName, long totalAmount) {
         this.fromWarehouseName = warehouseName;
+        this.totalAmount = totalAmount;
+    }
+
+    /**
+     * DRAFT 임시저장 수정 — note·totalAmount(라인 변경분 반영) 갱신.
+     * 불변식: DRAFT만 수정 가능. 제출 이후 단계의 주문은 이 경로로 못 바꾼다.
+     */
+    public void updateDraft(String note, long totalAmount) {
+        if (this.status != Status.DRAFT) {
+            throw new InvalidSalesOrderException(
+                    "DRAFT 상태인 발주 요청만 수정할 수 있습니다: 현재 상태=" + this.status);
+        }
+        this.note = note;
         this.totalAmount = totalAmount;
     }
 

@@ -9,6 +9,7 @@ import com.pkm.salesbackend.domain.so.exception.UserNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.WarehouseNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -108,6 +109,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     public ProblemDetail handleInvalidSalesOrder(InvalidSalesOrderException e) {
         return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage()),
                 "SO_INVALID");
+    }
+
+    // 409 — 낙관적 락 충돌(@Version). 같은 발주를 동시에 수정/제출해 한쪽 변경이 무효화될 때.
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ProblemDetail handleOptimisticLock(OptimisticLockingFailureException e) {
+        return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
+                "다른 사용자가 먼저 처리했습니다. 최신 상태를 다시 불러온 뒤 시도해 주세요."), "SO_CONFLICT");
     }
 
     @ExceptionHandler(Exception.class)

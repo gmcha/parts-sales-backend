@@ -1,18 +1,76 @@
 package com.pkm.salesbackend.domain.so.repository;
 
 import com.pkm.salesbackend.domain.so.entity.SalesOrder;
+import com.pkm.salesbackend.domain.so.entity.Status;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
-import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 
-public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long>,
-        JpaSpecificationExecutor<SalesOrder> {
+public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
 
     @Query("SELECT so.soNumber FROM SalesOrder so WHERE so.soNumber LIKE :prefix% ORDER BY so.soNumber DESC LIMIT 1")
     Optional<String> findLatestSoNumberByPrefix(@Param("prefix") String prefix);
 
     Optional<SalesOrder> findBySoNumber(String soNumber);
+
+    /**
+     * 발주 요청 목록 검색.
+     *
+     * <p>선택 조건은 "파라미터가 null이면 그 조건을 무시"하는 방식으로 처리한다
+     * (예: keyword가 null이면 키워드 조건 전체가 항상 참이 되어 빠진 것과 같다).
+     * 덕분에 동적 쿼리 빌더(Specification) 없이도 정적 JPQL 하나로 선택 검색을 표현한다.
+     *
+     * @param keyword          소문자·이스케이프 처리되고 양옆에 %가 붙은 LIKE 패턴(없으면 null)
+     * @param statuses         포함할 상태 목록(없으면 null)
+     * @param warehouseCode    출고 창고 코드 한정(없으면 null)
+     * @param excludedStatuses 제외할 상태 목록(없으면 null) — 본사 조회 시 DRAFT·CANCELED 숨김
+     * @param start            updatedAt >= start
+     * @param end              updatedAt <  end
+     */
+    @Query(value = """
+            SELECT so FROM SalesOrder so
+            WHERE so.updatedAt >= :start
+              AND so.updatedAt < :end
+              AND (:warehouseCode IS NULL OR so.fromWarehouseCode = :warehouseCode)
+              AND (:statuses IS NULL OR so.status IN :statuses)
+              AND (:excludedStatuses IS NULL OR so.status NOT IN :excludedStatuses)
+              AND (:keyword IS NULL
+                   OR LOWER(so.soNumber) LIKE :keyword ESCAPE '\\'
+                   OR LOWER(so.fromWarehouseName) LIKE :keyword ESCAPE '\\'
+                   OR LOWER(so.fromWarehouseCode) LIKE :keyword ESCAPE '\\'
+                   OR EXISTS (SELECT 1 FROM SalesOrderLine l
+                              WHERE l.salesOrder = so
+                                AND (LOWER(l.sku) LIKE :keyword ESCAPE '\\'
+                                     OR LOWER(l.nameSnapshot) LIKE :keyword ESCAPE '\\')))
+            """,
+            countQuery = """
+            SELECT COUNT(so) FROM SalesOrder so
+            WHERE so.updatedAt >= :start
+              AND so.updatedAt < :end
+              AND (:warehouseCode IS NULL OR so.fromWarehouseCode = :warehouseCode)
+              AND (:statuses IS NULL OR so.status IN :statuses)
+              AND (:excludedStatuses IS NULL OR so.status NOT IN :excludedStatuses)
+              AND (:keyword IS NULL
+                   OR LOWER(so.soNumber) LIKE :keyword ESCAPE '\\'
+                   OR LOWER(so.fromWarehouseName) LIKE :keyword ESCAPE '\\'
+                   OR LOWER(so.fromWarehouseCode) LIKE :keyword ESCAPE '\\'
+                   OR EXISTS (SELECT 1 FROM SalesOrderLine l
+                              WHERE l.salesOrder = so
+                                AND (LOWER(l.sku) LIKE :keyword ESCAPE '\\'
+                                     OR LOWER(l.nameSnapshot) LIKE :keyword ESCAPE '\\')))
+            """)
+    Page<SalesOrder> search(
+            @Param("keyword") String keyword,
+            @Param("statuses") List<Status> statuses,
+            @Param("warehouseCode") String warehouseCode,
+            @Param("excludedStatuses") List<Status> excludedStatuses,
+            @Param("start") OffsetDateTime start,
+            @Param("end") OffsetDateTime end,
+            Pageable pageable);
 }

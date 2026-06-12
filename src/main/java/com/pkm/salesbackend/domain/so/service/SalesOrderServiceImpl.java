@@ -130,7 +130,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         List<Status> statusFilter = isEmpty(cond.statuses()) ? null : cond.statuses();
         List<Status> excludedFilter = isEmpty(excludedStatuses) ? null : excludedStatuses;
 
-        Page<SalesOrder> page = salesOrderRepository.search(
+        Page<SalesOrder> page = salesOrderRepository.search( // 동적쿼리 제거 (JPQL로 대체)
                 keywordPattern, statusFilter, warehouseCode, excludedFilter,
                 startInclusive, endExclusive, fixedPageable);
 

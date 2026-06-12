@@ -160,24 +160,32 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     }
 
     @Override
-    public SalesOrderDetailResponse getSalesOrderDetail(String userSub, String soNumber) {
-        // 지점용 상세 조회 — 지점 사용자만, 본인 소속 창고의 발주만 열람 가능.
-        UserInfo user = requireBranchUser(userSub, "지점 발주 요청 조회는 지점 사용자만 가능합니다.");
+    public SalesOrderDetailResponse getSalesOrderDetail(String userSub, String soNumber, boolean includeStock) {
+        // 상세 조회 — 로그인 사용자면 접근하되, 데이터 범위는 목록(getSalesOrders)과 동일하게 권한별로 제한한다.
+        //   본사(ADMIN·HQ_*): 전체 열람 / 지점(BRANCH_*): 자기 소속 창고(tenancyId)의 발주만.
+        UserInfo user = salesUserClient.findBySub(userSub)
+                .orElseThrow(() -> new UserNotFoundException(userSub));
 
         SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                 .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
 
-        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 조회할 수 있습니다.");
+        if (BRANCH_ROLES.contains(user.role())) {
+            // 지점은 타 지점 발주를 soNumber만 바꿔 들여다보지 못하도록 자기 창고로 한정.
+            if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+                throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 조회할 수 있습니다.");
+            }
+        } else if (!HQ_ROLES.contains(user.role())) {
+            throw new ForbiddenRoleException("발주 요청 상세 조회 권한이 없습니다.");
         }
 
         // 연관관계로 라인 조회 — 같은 트랜잭션 안에서 LAZY 로딩된다.
         List<SalesOrderLine> lines = order.getLines();
 
         // 라인별 재고(current/safety)는 출고 창고 기준으로 Inventory에서 일괄 조회.
+        // includeStock=false면 Inventory를 호출하지 않고 빈 맵을 넘긴다 → 응답 stock은 null.
         // skus가 비면 findStocks 계약(not empty) 위반이므로, 라인이 없을 땐 호출하지 않는다.
         Map<String, StockInfo> stockBySku = Map.of();
-        if (!lines.isEmpty()) {
+        if (includeStock && !lines.isEmpty()) {
             Set<String> skus = lines.stream().map(SalesOrderLine::getSku).collect(Collectors.toSet());
             Map<String, StockInfo> fetched = salesInventoryClient.findStocks(order.getFromWarehouseCode(), skus);
             // 구현체가 부분 맵을 줘도 NPE 없도록 요청한 모든 sku를 0(DEFAULT)으로 정규화.

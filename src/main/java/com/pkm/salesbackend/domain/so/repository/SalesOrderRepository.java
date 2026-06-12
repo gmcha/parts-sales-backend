@@ -27,9 +27,9 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
      * 덕분에 동적 쿼리 빌더(Specification) 없이도 정적 JPQL 하나로 선택 검색을 표현한다.
      *
      * @param keyword          소문자·이스케이프 처리되고 양옆에 %가 붙은 LIKE 패턴(없으면 null)
-     * @param statuses         포함할 상태 목록(없으면 null)
+     * @param statuses         포함할 상태 목록(없으면 null, 빈 리스트 금지—IN 절 오류 유발)
      * @param warehouseCode    출고 창고 코드 한정(없으면 null)
-     * @param excludedStatuses 제외할 상태 목록(없으면 null) — 본사 조회 시 DRAFT·CANCELED 숨김
+     * @param excludedStatuses 제외할 상태 목록(없으면 null, 빈 리스트 금지) — 본사 조회 시 DRAFT·CANCELED 숨김
      * @param start            updatedAt >= start
      * @param end              updatedAt <  end
      */

@@ -77,8 +77,8 @@ VALUES
     ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0002'), 1, 'BRK-PAD-RR-001',   '브레이크 패드 (후륜)',   35000, NULL, 15, 15, NOW(), NOW()),
     ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0002'), 2, 'BRK-FLU-DOT4-1L',  '브레이크 액 DOT4 1L',    6500, NULL, 10, 10, NOW(), NOW()),
 
-    ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0003'), 1, 'BAT-12V-60',       '배터리 12V 60Ah',       95000, NULL, 10,  0, NOW(), NOW()),
-    ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0003'), 2, 'BRK-PAD-FR-001',   '브레이크 패드 (전륜)',   38500, NULL,  8,  0, NOW(), NOW()),
+    ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0003'), 1, 'BAT-12V-60',       '배터리 12V 60Ah',       95000, NULL, 10,  10, NOW(), NOW()),
+    ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0003'), 2, 'BRK-PAD-FR-001',   '브레이크 패드 (전륜)',   38500, NULL,  8,  8, NOW(), NOW()),
 
     ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0004'), 1, 'ENG-OIL-5W30-1L',  '엔진오일 5W-30 1L',      8500, NULL, 30,  0, NOW(), NOW())
 

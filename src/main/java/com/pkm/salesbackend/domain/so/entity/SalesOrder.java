@@ -43,19 +43,54 @@ public class SalesOrder extends BaseTime {
     @Builder.Default
     private Status status = Status.DRAFT;
 
+    // ── 상태 전이 시각·행위자 (audit) — 행위자는 employee_number·name 스냅샷 ──
+    // draft: 생성·수정 시점의 로그인 사용자(BRANCH_*)
+    @Column(nullable = false)
+    private OffsetDateTime draftAt;
+
+    @Column(nullable = false)
+    private String draftBy;
+
+    @Column(nullable = false)
+    private String draftName;
+
+    // requested: 제출(BRANCH_MANAGER) — DRAFT를 REQUESTED로 전이
     private OffsetDateTime requestedAt;
-
-    private OffsetDateTime shippedAt;
-
-    private OffsetDateTime deliveredAt;
 
     private String requestedBy;
 
     private String requestedName;
 
+    // canceled: 취소(BRANCH_MANAGER)
+    private OffsetDateTime canceledAt;
+
+    private String canceledBy;
+
+    private String canceledName;
+
+    // approved: 승인(HQ_MANAGER·ADMIN) — REQUESTED를 SHIPPED로 전이
+    private OffsetDateTime approvedAt;
+
     private String approvedBy;
 
     private String approvedName;
+
+    // rejected: 반려(HQ_MANAGER·ADMIN)
+    private OffsetDateTime rejectedAt;
+
+    private String rejectedBy;
+
+    private String rejectedName;
+
+    // shipped: 출고 — 행위자 없이 시각만 저장
+    private OffsetDateTime shippedAt;
+
+    // received: 수령(BRANCH_*) — DELIVERED 처리
+    private OffsetDateTime receivedAt;
+
+    private String receivedBy;
+
+    private String receivedName;
 
     @Column(nullable = false)
     @Builder.Default
@@ -105,13 +140,17 @@ public class SalesOrder extends BaseTime {
      * DRAFT 임시저장 수정 — note·totalAmount(라인 변경분 반영) 갱신.
      * 불변식: DRAFT만 수정 가능. 제출 이후 단계의 주문은 이 경로로 못 바꾼다.
      */
-    public void updateDraft(String note, long totalAmount) {
+    public void updateDraft(String note, long totalAmount, String draftBy, String draftName, OffsetDateTime now) {
         if (this.status != Status.DRAFT) {
             throw new InvalidSalesOrderException(
                     "DRAFT 상태인 발주 요청만 수정할 수 있습니다: 현재 상태=" + this.status);
         }
         this.note = note;
         this.totalAmount = totalAmount;
+        // draft 행위자·시각은 마지막으로 수정한 로그인 사용자(BRANCH_*) 기준으로 갱신.
+        this.draftBy = draftBy;
+        this.draftName = draftName;
+        this.draftAt = now;
     }
 
     public void submit(String employeeNumber, String name, OffsetDateTime now) {

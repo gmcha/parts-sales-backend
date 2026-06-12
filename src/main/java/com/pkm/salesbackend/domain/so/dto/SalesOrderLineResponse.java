@@ -8,6 +8,7 @@ import java.time.OffsetDateTime;
 @Builder
 public record SalesOrderLineResponse(
         Long id,
+        Long salesOrderId,
         String soNumber,
         Long lineNo,
         String sku,
@@ -24,6 +25,7 @@ public record SalesOrderLineResponse(
 
         return SalesOrderLineResponse.builder()
                 .id(entity.getId())
+                .salesOrderId(entity.getSalesOrder() != null ? entity.getSalesOrder().getId() : null)
                 .soNumber(entity.getSoNumber())
                 .lineNo(entity.getLineNo())
                 .sku(entity.getSku())

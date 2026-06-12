@@ -233,6 +233,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .fromWarehouseName(warehouse.name())
                 .totalAmount(totalAmount)
                 .note(request.note())
+                .draftAt(OffsetDateTime.now(clock))
+                .draftBy(user.employeeNumber())
+                .draftName(user.name())
                 .build();
 
         // 7. 라인 추가 (sku·quantity + 부품 스냅샷) — 연관관계로 묶어두면 8.의 save에서 cascade로 함께 저장된다.
@@ -331,9 +334,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         salesOrderRepository.flush();
         newLines.forEach(order::addLine);
 
-        // 7. 헤더 갱신(note·totalAmount) + 라인만 바뀌어도 updatedAt이 갱신되도록 명시적 touch.
-        order.updateDraft(request.note(), totalAmount);
-        order.touch(OffsetDateTime.now(clock));
+        // 7. 헤더 갱신(note·totalAmount·draft 행위자) + 라인만 바뀌어도 updatedAt이 갱신되도록 명시적 touch.
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        order.updateDraft(request.note(), totalAmount, user.employeeNumber(), user.name(), now);
+        order.touch(now);
 
         return SalesOrderResponse.from(order);
     }

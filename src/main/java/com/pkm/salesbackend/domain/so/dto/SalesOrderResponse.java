@@ -20,7 +20,7 @@ public record SalesOrderResponse(
         String requestedBy,
         String requestedName,
         OffsetDateTime shippedAt,
-        OffsetDateTime deliveredAt,
+        OffsetDateTime receivedAt,
         String approvedBy,
         String approvedName,
         Long totalAmount,
@@ -45,7 +45,7 @@ public record SalesOrderResponse(
                 .requestedBy(entity.getRequestedBy())
                 .requestedName(entity.getRequestedName())
                 .shippedAt(entity.getShippedAt())
-                .deliveredAt(entity.getDeliveredAt())
+                .receivedAt(entity.getReceivedAt())
                 .approvedBy(entity.getApprovedBy())
                 .approvedName(entity.getApprovedName())
                 .totalAmount(entity.getTotalAmount())

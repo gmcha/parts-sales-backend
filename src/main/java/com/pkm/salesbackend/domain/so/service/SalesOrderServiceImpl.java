@@ -163,7 +163,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 조회할 수 있습니다.");
         }
 
-        List<SalesOrderLine> lines = salesOrderLineRepository.findBySoNumber(soNumber);
+        // 연관관계로 라인 조회 — 같은 트랜잭션 안에서 LAZY 로딩된다.
+        List<SalesOrderLine> lines = order.getLines();
 
         // 라인별 재고(current/safety)는 출고 창고 기준으로 Inventory에서 일괄 조회.
         // skus가 비면 findStocks 계약(not empty) 위반이므로, 라인이 없을 땐 호출하지 않는다.
@@ -216,36 +217,32 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             totalAmount += (long) itemMap.get(lineReq.sku()).unitPrice() * lineReq.quantity();
         }
 
-        // 6. soNumber 채번 및 SalesOrder 저장 (창고코드·창고명·totalAmount 스냅샷 포함)
+        // 6. soNumber 채번 및 SalesOrder 생성 (창고코드·창고명·totalAmount 스냅샷 포함)
         String soNumber = generateSoNumber();
-        SalesOrder order = salesOrderRepository.save(
-                SalesOrder.builder()
-                        .soNumber(soNumber)
-                        .fromWarehouseCode(fromWarehouseCode)
-                        .fromWarehouseName(warehouse.name())
-                        .totalAmount(totalAmount)
-                        .note(request.note())
-                        .build()
-        );
+        SalesOrder order = SalesOrder.builder()
+                .soNumber(soNumber)
+                .fromWarehouseCode(fromWarehouseCode)
+                .fromWarehouseName(warehouse.name())
+                .totalAmount(totalAmount)
+                .note(request.note())
+                .build();
 
-        // 7. SalesOrderLine 저장 (sku·quantity + 부품 스냅샷)
-        if (!lines.isEmpty()) {
-            List<SalesOrderLine> orderLines = new ArrayList<>();
-            for (int i = 0; i < lines.size(); i++) {
-                SalesOrderLineRequest lineReq = lines.get(i);
-                ItemInfo item = itemMap.get(lineReq.sku());
-                orderLines.add(SalesOrderLine.builder()
-                        .soNumber(soNumber)
-                        .lineNo((long) (i + 1))
-                        .sku(lineReq.sku())
-                        .nameSnapshot(item.name())
-                        .unitPriceSnapshot(item.unitPrice())
-                        .unitSnapshot(item.unit())
-                        .quantity(lineReq.quantity())
-                        .build());
-            }
-            salesOrderLineRepository.saveAll(orderLines);
+        // 7. 라인 추가 (sku·quantity + 부품 스냅샷) — 연관관계로 묶어두면 8.의 save에서 cascade로 함께 저장된다.
+        for (int i = 0; i < lines.size(); i++) {
+            SalesOrderLineRequest lineReq = lines.get(i);
+            ItemInfo item = itemMap.get(lineReq.sku());
+            order.addLine(SalesOrderLine.builder()
+                    .lineNo((long) (i + 1))
+                    .sku(lineReq.sku())
+                    .nameSnapshot(item.name())
+                    .unitPriceSnapshot(item.unitPrice())
+                    .unitSnapshot(item.unit())
+                    .quantity(lineReq.quantity())
+                    .build());
         }
+
+        // 8. 발주 저장 — cascade=ALL이라 라인도 함께 INSERT된다.
+        salesOrderRepository.save(order);
 
         return SalesOrderResponse.from(order);
     }
@@ -269,7 +266,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         List<SalesOrderLineRequest> reqLines = request.lines() != null ? request.lines() : List.of();
 
         // 3. 기존 라인 스냅샷 재사용 맵 — 수정되지 않는(기존에 있던) sku는 스냅샷을 새로 조회하지 않는다.
-        List<SalesOrderLine> existing = salesOrderLineRepository.findBySoNumber(soNumber);
+        //    아래 6.에서 컬렉션을 비우므로, 스냅샷 참조용으로 현재 라인들을 복사해 둔다.
+        List<SalesOrderLine> existing = new ArrayList<>(order.getLines());
         Map<String, SalesOrderLine> existingBySku = existing.stream()
                 .collect(Collectors.toMap(SalesOrderLine::getSku, l -> l, (a, b) -> a));
 
@@ -308,7 +306,6 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 unitSnapshot = item.unit();
             }
             newLines.add(SalesOrderLine.builder()
-                    .soNumber(soNumber)
                     .lineNo((long) (i + 1))
                     .sku(lineReq.sku())
                     .nameSnapshot(nameSnapshot)
@@ -320,13 +317,11 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         }
 
         // 6. 기존 라인 전체 교체
-        // (so_number, line_no) UNIQUE 제약이 있어, 한 flush 안에서 INSERT(신규)가 DELETE(기존)보다 먼저 실행되면
-        // line_no가 겹쳐 충돌한다. 삭제를 먼저 flush해 DB에 반영한 뒤 신규 라인을 INSERT한다.
-        salesOrderLineRepository.deleteAll(existing);
-        salesOrderLineRepository.flush();
-        if (!newLines.isEmpty()) {
-            salesOrderLineRepository.saveAll(newLines);
-        }
+        // (sales_order_id, line_no) UNIQUE 제약이 있어, 한 flush 안에서 INSERT(신규)가 DELETE(기존)보다 먼저 실행되면
+        // line_no가 겹쳐 충돌한다. 기존 라인을 비우고 먼저 flush해 DELETE를 DB에 반영한 뒤 신규 라인을 추가한다.
+        order.clearLines();
+        salesOrderRepository.flush();
+        newLines.forEach(order::addLine);
 
         // 7. 헤더 갱신(note·totalAmount) + 라인만 바뀌어도 updatedAt이 갱신되도록 명시적 touch.
         order.updateDraft(request.note(), totalAmount);
@@ -356,7 +351,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         }
 
         // 3. 라인 검증 — 1개 이상, 50개 이하, SKU 중복 없음
-        List<SalesOrderLine> lines = salesOrderLineRepository.findBySoNumber(order.getSoNumber());
+        List<SalesOrderLine> lines = order.getLines();
         validateRequestedLines(lines);
 
         // 4. 부품 실시간 조회 — 활성 확인 + 스냅샷 채움

@@ -36,19 +36,20 @@ ON CONFLICT (so_number) DO NOTHING;
 -- =====================
 -- sales_order_line
 -- =====================
-INSERT INTO sales_order_line (so_number, line_no, sku, name_snapshot, unit_price_snapshot, unit_snapshot,
+-- sales_order_id는 so_number로 헤더를 찾아 채운다(IDENTITY로 자동 생성된 PK에 의존하지 않아 안전).
+INSERT INTO sales_order_line (sales_order_id, line_no, sku, name_snapshot, unit_price_snapshot, unit_snapshot,
                                quantity, fulfilled_quantity, created_at, updated_at)
 VALUES
-    ('SO-2026-0001', 1, 'OIL-FLT-001',      '오일필터',              3200, NULL, 50, 50, NOW(), NOW()),
-    ('SO-2026-0001', 2, 'AIR-FLT-002',      '에어필터',              4500, NULL, 30, 30, NOW(), NOW()),
-    ('SO-2026-0001', 3, 'WPR-BLD-24',       '와이퍼 블레이드 24인치', 12000, NULL, 20, 20, NOW(), NOW()),
+    ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0001'), 1, 'OIL-FLT-001',      '오일필터',              3200, NULL, 50, 50, NOW(), NOW()),
+    ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0001'), 2, 'AIR-FLT-002',      '에어필터',              4500, NULL, 30, 30, NOW(), NOW()),
+    ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0001'), 3, 'WPR-BLD-24',       '와이퍼 블레이드 24인치', 12000, NULL, 20, 20, NOW(), NOW()),
 
-    ('SO-2026-0002', 1, 'BRK-PAD-RR-001',   '브레이크 패드 (후륜)',   35000, NULL, 15, 15, NOW(), NOW()),
-    ('SO-2026-0002', 2, 'BRK-FLU-DOT4-1L',  '브레이크 액 DOT4 1L',    6500, NULL, 10, 10, NOW(), NOW()),
+    ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0002'), 1, 'BRK-PAD-RR-001',   '브레이크 패드 (후륜)',   35000, NULL, 15, 15, NOW(), NOW()),
+    ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0002'), 2, 'BRK-FLU-DOT4-1L',  '브레이크 액 DOT4 1L',    6500, NULL, 10, 10, NOW(), NOW()),
 
-    ('SO-2026-0003', 1, 'BAT-12V-60',       '배터리 12V 60Ah',       95000, NULL, 10,  0, NOW(), NOW()),
-    ('SO-2026-0003', 2, 'BRK-PAD-FR-001',   '브레이크 패드 (전륜)',   38500, NULL,  8,  0, NOW(), NOW()),
+    ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0003'), 1, 'BAT-12V-60',       '배터리 12V 60Ah',       95000, NULL, 10,  0, NOW(), NOW()),
+    ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0003'), 2, 'BRK-PAD-FR-001',   '브레이크 패드 (전륜)',   38500, NULL,  8,  0, NOW(), NOW()),
 
-    ('SO-2026-0004', 1, 'ENG-OIL-5W30-1L',  '엔진오일 5W-30 1L',      8500, NULL, 30,  0, NOW(), NOW())
+    ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0004'), 1, 'ENG-OIL-5W30-1L',  '엔진오일 5W-30 1L',      8500, NULL, 30,  0, NOW(), NOW())
 
-ON CONFLICT (so_number, line_no) DO NOTHING;
+ON CONFLICT (sales_order_id, line_no) DO NOTHING;

@@ -70,6 +70,7 @@ public class SalesOrder extends BaseTime {
     @Column(columnDefinition = "TEXT")
     private String rejectNote;
 
+    // SOLine과 연관관계
     // 발주에 속한 라인들 — mappedBy로 SalesOrderLine.salesOrder가 연관관계의 주인임을 명시.
     // cascade=ALL + orphanRemoval: 발주를 저장/삭제하면 라인도 함께, 컬렉션에서 빠진 라인은 DB에서도 삭제된다.
     @OneToMany(mappedBy = "salesOrder", cascade = CascadeType.ALL, orphanRemoval = true)

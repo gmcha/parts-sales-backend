@@ -18,6 +18,9 @@ public class SalesOrderLine extends BaseTime {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    // soNumber 삭제
+
+    // SOLine와 연관관계 (id로 연결)
     // 소속 발주 — sales_order_id(FK)로 SalesOrder의 PK를 참조한다.
     // LAZY: 라인을 조회할 때 발주 헤더를 항상 즉시 가져오지 않도록 지연 로딩.
     @ManyToOne(fetch = FetchType.LAZY)

@@ -18,7 +18,11 @@ public interface SalesOrderService {
 
     SalesOrderFormResponse getCreateForm(String userSub);
 
-    SalesOrderDetailResponse getSalesOrderDetail(String userSub, String soNumber);
+    /**
+     * 발주 요청 상세 조회.
+     * @param includeStock true면 라인별 재고를 Inventory에서 조회해 채우고, false면 Inventory를 호출하지 않고 stock=null로 반환.
+     */
+    SalesOrderDetailResponse getSalesOrderDetail(String userSub, String soNumber, boolean includeStock);
 
     SalesOrderResponse createSalesOrder(String userSub, SalesOrderCreateRequest request);
 

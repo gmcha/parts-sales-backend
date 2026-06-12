@@ -111,16 +111,21 @@ public class SalesOrderController {
     }
 
     @Operation(
-            summary = "발주 요청 상세 조회 [지점]",
-            description = "지점 사용자가 본인 소속 창고의 발주 요청 1건을 상세 조회한다. ")
+            summary = "발주 요청 상세 조회 [본사/지점 공통]",
+            description = "로그인 사용자가 발주 요청 1건을 상세 조회한다. "
+                    + "본사(ADMIN·HQ_*)는 전체, 지점(BRANCH_*)은 자기 소속 창고의 발주만 조회 가능. "
+                    + "includeStock=true(기본)면 라인별 재고(stock)를 Inventory에서 조회해 채우고, "
+                    + "false면 Inventory를 호출하지 않고 각 라인의 stock을 null로 반환한다.")
     @GetMapping("/api/sales-orders/{soNumber}")
     public ResponseEntity<SalesOrderDetailResponse> getSalesOrderDetail(
             @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
             @RequestHeader("X-User-Sub") String userSub,
             @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
-            @PathVariable String soNumber) {
+            @PathVariable String soNumber,
+            @Parameter(description = "라인별 재고 포함 여부. false면 Inventory 미조회·stock=null (기본 true)")
+            @RequestParam(defaultValue = "true") boolean includeStock) {
 
-        return ResponseEntity.ok(salesOrderService.getSalesOrderDetail(userSub, soNumber));
+        return ResponseEntity.ok(salesOrderService.getSalesOrderDetail(userSub, soNumber, includeStock));
     }
 
     @Operation(

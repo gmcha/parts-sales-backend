@@ -13,7 +13,6 @@ import com.pkm.salesbackend.domain.so.dto.SalesOrderSearchCondition;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderLineAggregate;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderLineRepository;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderRepository;
-import com.pkm.salesbackend.domain.so.repository.SalesOrderSpecifications;
 import com.pkm.salesbackend.global.common.PageResponse;
 import com.pkm.salesbackend.domain.so.exception.ForbiddenRoleException;
 import com.pkm.salesbackend.domain.so.exception.InvalidRequestException;
@@ -31,7 +30,6 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
-import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -114,17 +112,27 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         OffsetDateTime startInclusive = startDate.atStartOfDay().atOffset(KST);
         OffsetDateTime endExclusive = endDate.plusDays(1).atStartOfDay().atOffset(KST);
 
-        // 3. 동적 조건 + 페이징 조회
+        // 3. 검색 조건 정리 + 페이징 조회
         // 정렬은 서버 고정 — 최신순(updatedAt DESC)만 지원. 클라이언트가 보낸 sort는 무시하고
         // page/size만 받아들인다. (정렬 옵션 확장 시 화이트리스트로 풀 예정)
         // id DESC를 tie-breaker로 둬, updatedAt이 동일할 때도 페이지 간 순서가 결정적이게 한다(중복/누락 방지).
         Pageable fixedPageable = PageRequest.of(
                 pageable.getPageNumber(), pageable.getPageSize(),
                 Sort.by(Sort.Direction.DESC, "updatedAt", "id"));
-        Specification<SalesOrder> spec = SalesOrderSpecifications.search(
-                cond.keyword(), cond.statuses(), forcedWarehouseCode, branchCodeFilter,
-                startInclusive, endExclusive, excludedStatuses);
-        Page<SalesOrder> page = salesOrderRepository.findAll(spec, fixedPageable);
+
+        // 창고 한정: 지점은 강제 코드, 본사는 선택적 지점 필터. 둘 다 없으면 null(전체).
+        String warehouseCode = forcedWarehouseCode != null
+                ? forcedWarehouseCode
+                : (branchCodeFilter != null && !branchCodeFilter.isBlank() ? branchCodeFilter : null);
+
+        // 선택 조건은 "없으면 null"로 넘겨 쿼리에서 무시되게 한다(빈 리스트도 null로).
+        String keywordPattern = toKeywordPattern(cond.keyword());
+        List<Status> statusFilter = isEmpty(cond.statuses()) ? null : cond.statuses();
+        List<Status> excludedFilter = isEmpty(excludedStatuses) ? null : excludedStatuses;
+
+        Page<SalesOrder> page = salesOrderRepository.search( // 동적쿼리 제거 (JPQL로 대체)
+                keywordPattern, statusFilter, warehouseCode, excludedFilter,
+                startInclusive, endExclusive, fixedPageable);
 
         // 4. 라인 집계(itemCount·totalQuantity) — 페이지 soNumber들만 1쿼리로
         List<String> soNumbers = page.getContent().stream().map(SalesOrder::getSoNumber).toList();
@@ -391,6 +399,28 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .orElseThrow(() -> new UserNotFoundException(userSub));
         validateRole(user, BRANCH_ROLES, forbiddenMessage);
         return user;
+    }
+
+    // ── 검색 조건 헬퍼 ─────────────────────────────────────────
+    private static boolean isEmpty(List<?> list) {
+        return list == null || list.isEmpty();
+    }
+
+    /**
+     * 키워드를 LIKE 패턴으로 변환 — 소문자화 + 특수문자 이스케이프 + 양옆 % 부착.
+     * 키워드가 없으면 null을 반환해, 쿼리에서 키워드 조건이 통째로 무시되게 한다.
+     */
+    private static String toKeywordPattern(String keyword) {
+        if (keyword == null || keyword.isBlank()) return null;
+        return "%" + escapeLike(keyword.toLowerCase()) + "%";
+    }
+
+    /** LIKE 패턴의 특수문자(\, %, _)를 리터럴로 이스케이프. 쿼리의 ESCAPE 절과 함께 쓴다. */
+    private static String escapeLike(String input) {
+        return input
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_");
     }
 
     /** 창고를 조회하고 활성 상태를 검증한다. 없거나 비활성이면 WarehouseNotFoundException. */

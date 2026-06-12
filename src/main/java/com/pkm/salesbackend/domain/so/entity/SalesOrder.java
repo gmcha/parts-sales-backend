@@ -6,6 +6,8 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
 
 @Entity
 @Table(name = "sales_order")
@@ -67,6 +69,23 @@ public class SalesOrder extends BaseTime {
 
     @Column(columnDefinition = "TEXT")
     private String rejectNote;
+
+    // 발주에 속한 라인들 — mappedBy로 SalesOrderLine.salesOrder가 연관관계의 주인임을 명시.
+    // cascade=ALL + orphanRemoval: 발주를 저장/삭제하면 라인도 함께, 컬렉션에서 빠진 라인은 DB에서도 삭제된다.
+    @OneToMany(mappedBy = "salesOrder", cascade = CascadeType.ALL, orphanRemoval = true)
+    @Builder.Default
+    private List<SalesOrderLine> lines = new ArrayList<>();
+
+    /** 라인 추가 — 양방향 연관관계의 양쪽(컬렉션 + line.salesOrder)을 함께 세팅한다. */
+    public void addLine(SalesOrderLine line) {
+        lines.add(line);
+        line.assignSalesOrder(this);
+    }
+
+    /** 기존 라인 전체 비우기 — orphanRemoval로 DB에서도 삭제된다(임시저장 수정 시 교체용). */
+    public void clearLines() {
+        lines.clear();
+    }
 
     /**
      * 라인 등 연관 행만 수정되어 SalesOrder 자신은 변경되지 않은 트랜잭션에서,

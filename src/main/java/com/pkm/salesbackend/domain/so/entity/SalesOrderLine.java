@@ -7,7 +7,7 @@ import lombok.*;
 @Entity
 @Table(
     name = "sales_order_line",
-    uniqueConstraints = @UniqueConstraint(columnNames = {"so_number", "line_no"})
+    uniqueConstraints = @UniqueConstraint(columnNames = {"sales_order_id", "line_no"})
 )
 @Getter
 @Builder
@@ -18,8 +18,11 @@ public class SalesOrderLine extends BaseTime {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false)
-    private String soNumber;
+    // 소속 발주 — sales_order_id(FK)로 SalesOrder의 PK를 참조한다.
+    // LAZY: 라인을 조회할 때 발주 헤더를 항상 즉시 가져오지 않도록 지연 로딩.
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "sales_order_id", nullable = false)
+    private SalesOrder salesOrder;
 
     @Column(nullable = false)
     private Long lineNo;
@@ -42,5 +45,15 @@ public class SalesOrderLine extends BaseTime {
         this.nameSnapshot = name;
         this.unitPriceSnapshot = unitPrice;
         this.unitSnapshot = unit;
+    }
+
+    /** 연관관계 편의 메서드(SalesOrder.addLine)에서 양쪽을 함께 세팅하기 위해 호출한다. */
+    void assignSalesOrder(SalesOrder salesOrder) {
+        this.salesOrder = salesOrder;
+    }
+
+    /** soNumber는 발주 헤더에 위임 — 기존 코드/DTO가 line.getSoNumber()를 그대로 쓸 수 있게 유지. */
+    public String getSoNumber() {
+        return salesOrder != null ? salesOrder.getSoNumber() : null;
     }
 }

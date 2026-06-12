@@ -52,4 +52,4 @@ VALUES
 
     ((SELECT id FROM sales_order WHERE so_number = 'SO-2026-0004'), 1, 'ENG-OIL-5W30-1L',  '엔진오일 5W-30 1L',      8500, NULL, 30,  0, NOW(), NOW())
 
-ON CONFLICT (so_number, line_no) DO NOTHING;
+ON CONFLICT (sales_order_id, line_no) DO NOTHING;

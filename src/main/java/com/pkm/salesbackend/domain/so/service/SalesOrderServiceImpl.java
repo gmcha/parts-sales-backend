@@ -3,6 +3,7 @@ package com.pkm.salesbackend.domain.so.service;
 import com.pkm.salesbackend.domain.so.entity.SalesOrder;
 import com.pkm.salesbackend.domain.so.entity.SalesOrderLine;
 import com.pkm.salesbackend.domain.so.entity.Status;
+import com.pkm.salesbackend.domain.so.dto.BranchSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.HqSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderApproveRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
@@ -505,12 +506,29 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         return new HqSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount);
     }
 
+    @Override
+    public BranchSalesOrderKpiResponse getBranchKpis(String userSub) {
+        // 지점(BRANCH_*)만 조회 가능 — 자기 소속 창고(tenancyId) 발주만 집계.
+        UserInfo user = requireBranchUser(userSub, "지점 발주 KPI 조회는 지점 사용자만 가능합니다.");
+        String warehouseCode = user.tenancyId();
+
+        long totalActiveCount = salesOrderRepository
+                .countByFromWarehouseCodeAndStatusNotIn(warehouseCode, BRANCH_KPI_INACTIVE_STATUSES);
+        long pendingApprovalCount = salesOrderRepository
+                .countByFromWarehouseCodeAndStatus(warehouseCode, Status.REQUESTED);
+        long pendingArrivalCount = salesOrderRepository
+                .countByFromWarehouseCodeAndStatus(warehouseCode, Status.SHIPPED);
+        return new BranchSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount, pendingArrivalCount);
+    }
+
     // ── 공통 해소 헬퍼 ─────────────────────────────────────────
     private static final Set<String> BRANCH_ROLES = Set.of("BRANCH_STAFF", "BRANCH_MANAGER");
     private static final Set<String> HQ_ROLES = Set.of("ADMIN", "HQ_MANAGER", "HQ_STAFF");
     private static final Set<String> APPROVE_ROLES = Set.of("ADMIN", "HQ_MANAGER");
     // 본사 KPI 활성 발주 집계에서 제외할 상태.
     private static final List<Status> KPI_INACTIVE_STATUSES = List.of(Status.DRAFT, Status.CANCELED, Status.REJECTED);
+    // 지점 KPI 전체 발주 집계에서 제외할 상태 (본사와 달리 DRAFT는 포함).
+    private static final List<Status> BRANCH_KPI_INACTIVE_STATUSES = List.of(Status.CANCELED, Status.REJECTED);
     private static final List<Status> HQ_HIDDEN_STATUSES = List.of(Status.DRAFT, Status.CANCELED);
     private static final Set<Integer> ALLOWED_PAGE_SIZES = Set.of(10, 20, 50);
 

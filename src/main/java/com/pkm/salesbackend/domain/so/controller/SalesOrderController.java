@@ -1,5 +1,6 @@
 package com.pkm.salesbackend.domain.so.controller;
 
+import com.pkm.salesbackend.domain.so.dto.BranchSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.HqSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderApproveRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
@@ -185,5 +186,18 @@ public class SalesOrderController {
             @RequestHeader("X-User-Sub") String userSub) {
 
         return ResponseEntity.ok(salesOrderService.getHqKpis(userSub));
+    }
+
+    @Operation(
+            summary = "지점 발주 KPI 조회 [지점]",
+            description = "지점(BRANCH_*) 화면 상단 발주 KPI 3종을 자기 소속 창고 발주만 집계해 반환한다. "
+                    + "totalActiveCount=전체 발주 수(CANCELED·REJECTED 제외, DRAFT 포함), "
+                    + "pendingApprovalCount=승인 대기 수(REQUESTED), pendingArrivalCount=도착 대기 수(SHIPPED).")
+    @GetMapping("/api/sales-orders/kpis/branches")
+    public ResponseEntity<BranchSalesOrderKpiResponse> getBranchKpis(
+            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
+            @RequestHeader("X-User-Sub") String userSub) {
+
+        return ResponseEntity.ok(salesOrderService.getBranchKpis(userSub));
     }
 }

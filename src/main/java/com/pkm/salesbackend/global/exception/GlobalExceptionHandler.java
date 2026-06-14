@@ -1,9 +1,11 @@
 package com.pkm.salesbackend.global.exception;
 
 import com.pkm.salesbackend.domain.so.exception.ForbiddenRoleException;
+import com.pkm.salesbackend.domain.so.exception.InsufficientStockException;
 import com.pkm.salesbackend.domain.so.exception.InvalidRequestException;
 import com.pkm.salesbackend.domain.so.exception.InvalidSalesOrderException;
 import com.pkm.salesbackend.domain.so.exception.ItemNotFoundException;
+import com.pkm.salesbackend.domain.so.exception.OutboundItemNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.SalesOrderNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.UserNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.WarehouseNotFoundException;
@@ -109,6 +111,20 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     public ProblemDetail handleInvalidSalesOrder(InvalidSalesOrderException e) {
         return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage()),
                 "SO_INVALID");
+    }
+
+    // 422 — 출고 창고 재고 부족으로 승인(출고) 불가.
+    @ExceptionHandler(InsufficientStockException.class)
+    public ProblemDetail handleInsufficientStock(InsufficientStockException e) {
+        return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage()),
+                "SO_INSUFFICIENT_STOCK");
+    }
+
+    // 404 — 출고 창고가 해당 SKU를 미취급(재고 행 없음).
+    @ExceptionHandler(OutboundItemNotFoundException.class)
+    public ProblemDetail handleOutboundItemNotFound(OutboundItemNotFoundException e) {
+        return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage()),
+                "SO_OUTBOUND_ITEM_NOT_FOUND");
     }
 
     // 409 — 낙관적 락 충돌(@Version). 같은 발주를 동시에 수정/제출해 한쪽 변경이 무효화될 때.

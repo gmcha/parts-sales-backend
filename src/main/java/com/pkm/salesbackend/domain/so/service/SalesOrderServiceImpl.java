@@ -3,6 +3,7 @@ package com.pkm.salesbackend.domain.so.service;
 import com.pkm.salesbackend.domain.so.entity.SalesOrder;
 import com.pkm.salesbackend.domain.so.entity.SalesOrderLine;
 import com.pkm.salesbackend.domain.so.entity.Status;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderApproveRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
@@ -21,6 +22,7 @@ import com.pkm.salesbackend.domain.so.exception.ItemNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.SalesOrderNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.UserNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.WarehouseNotFoundException;
+import com.pkm.salesbackend.infrastructure.inventory.dto.OutboundCommand;
 import com.pkm.salesbackend.infrastructure.inventory.dto.StockInfo;
 import com.pkm.salesbackend.infrastructure.inventory.dto.WarehouseInfo;
 import com.pkm.salesbackend.infrastructure.item.dto.ItemInfo;
@@ -399,9 +401,54 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         return SalesOrderResponse.from(order);
     }
 
+    @Override
+    @Transactional
+    public SalesOrderResponse approveSalesOrder(String userSub, String soNumber, SalesOrderApproveRequest request) {
+        // 1. 요청자 — 본사 ADMIN·HQ_MANAGER만 승인 가능. (HQ_STAFF·지점 불가)
+        UserInfo user = salesUserClient.findBySub(userSub)
+                .orElseThrow(() -> new UserNotFoundException(userSub));
+        validateRole(user, APPROVE_ROLES, "발주 요청 승인은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
+
+        // 2. 대상 조회 + 상태 검증 — REQUESTED만 승인 가능.
+        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+        if (order.getStatus() != Status.REQUESTED) {
+            throw new InvalidSalesOrderException(
+                    "REQUESTED 상태인 발주 요청만 승인할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
+        }
+
+        // 3. 출고 창고(toWarehouse) 존재·활성 검증 — 이름도 백엔드가 조회한 값(스냅샷)으로 기록.
+        WarehouseInfo toWarehouse = resolveActiveWarehouse(request.toWarehouseCode());
+
+        // 4. 라인 sku별 필요 수량 집계 (제출 시 sku 중복은 막혀 있으나 방어적으로 합산).
+        List<SalesOrderLine> lines = order.getLines();
+        if (lines.isEmpty()) {
+            throw new InvalidSalesOrderException("승인할 발주 요청에 품목이 없습니다: soNumber=" + soNumber);
+        }
+        Map<String, Integer> requiredBySku = new HashMap<>();
+        for (SalesOrderLine line : lines) {
+            requiredBySku.merge(line.getSku(), line.getQuantity(), Integer::sum);
+        }
+
+        // 5. Inventory 출고 처리(재고 차감) — all-or-nothing. soNumber는 재시도 멱등키.
+        //    재고 충분성은 Inventory가 단일 진실원본으로 검증한다(여기서 선검증하지 않아 타 도메인 호출·결합을 줄임).
+        //    실패 분기는 Inventory 응답을 클라이언트가 예외로 변환: 미취급(행 없음) → 404, 가용 부족 → 422. 예외 시 전체 롤백.
+        List<OutboundCommand.Item> items = requiredBySku.entrySet().stream()
+                .map(e -> new OutboundCommand.Item(e.getKey(), e.getValue()))
+                .toList();
+        salesInventoryClient.requestOutbound(new OutboundCommand(toWarehouse.code(), soNumber, items));
+
+        // 6. 출고 성공 → SHIPPED 전이 + approved*·shippedAt·toWarehouse 스냅샷 기록.
+        order.approve(toWarehouse.code(), toWarehouse.name(),
+                user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
+
+        return SalesOrderResponse.from(order);
+    }
+
     // ── 공통 해소 헬퍼 ─────────────────────────────────────────
     private static final Set<String> BRANCH_ROLES = Set.of("BRANCH_STAFF", "BRANCH_MANAGER");
     private static final Set<String> HQ_ROLES = Set.of("ADMIN", "HQ_MANAGER", "HQ_STAFF");
+    private static final Set<String> APPROVE_ROLES = Set.of("ADMIN", "HQ_MANAGER");
     private static final List<Status> HQ_HIDDEN_STATUSES = List.of(Status.DRAFT, Status.CANCELED);
     private static final Set<Integer> ALLOWED_PAGE_SIZES = Set.of(10, 20, 50);
 

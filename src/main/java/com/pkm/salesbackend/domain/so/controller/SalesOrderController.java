@@ -1,5 +1,6 @@
 package com.pkm.salesbackend.domain.so.controller;
 
+import com.pkm.salesbackend.domain.so.dto.SalesOrderApproveRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
@@ -139,5 +140,22 @@ public class SalesOrderController {
             @PathVariable String soNumber) {
 
         return ResponseEntity.ok(salesOrderService.submitSalesOrder(userSub, soNumber));
+    }
+
+    @Operation(
+            summary = "발주 요청 승인(REQUESTED → SHIPPED) [본사]",
+            description = "본사(ADMIN·HQ_MANAGER)가 발주 요청을 승인한다. 승인과 동시에 출고로 처리된다. "
+                    + "출고 창고(toWarehouse)의 재고가 라인별 수량만큼 충분한지 검증한 뒤 Inventory에 출고 처리(재고 차감)를 요청하고, "
+                    + "성공하면 상태를 SHIPPED로 전이하며 approved*·shippedAt·출고 창고 스냅샷을 기록한다. "
+                    + "재고 부족 시 422를 반환한다.")
+    @PatchMapping("/api/sales-orders/{soNumber}/approve")
+    public ResponseEntity<SalesOrderResponse> approveSalesOrder(
+            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
+            @RequestHeader("X-User-Sub") String userSub,
+            @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
+            @PathVariable String soNumber,
+            @RequestBody @Valid SalesOrderApproveRequest request) {
+
+        return ResponseEntity.ok(salesOrderService.approveSalesOrder(userSub, soNumber, request));
     }
 }

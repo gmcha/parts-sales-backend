@@ -1,5 +1,6 @@
 package com.pkm.salesbackend.domain.so.service;
 
+import com.pkm.salesbackend.domain.so.dto.HqSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderApproveRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
@@ -43,4 +44,10 @@ public interface SalesOrderService {
      * 전량 도착 가정 — 각 라인 fulfilledQuantity를 quantity와 동일하게 채우고 received* 스냅샷을 기록한다.
      */
     SalesOrderResponse deliverSalesOrder(String userSub, String soNumber);
+
+    /**
+     * 본사(HQ) 화면 발주 KPI 2종 집계. 본사(ADMIN·HQ_*)만 조회 가능.
+     * 전 지점 전역 집계 — 활성 발주 수(DRAFT·CANCELED·REJECTED 제외)와 승인 대기 수(REQUESTED).
+     */
+    HqSalesOrderKpiResponse getHqKpis(String userSub);
 }

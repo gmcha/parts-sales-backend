@@ -3,6 +3,7 @@ package com.pkm.salesbackend.domain.so.service;
 import com.pkm.salesbackend.domain.so.entity.SalesOrder;
 import com.pkm.salesbackend.domain.so.entity.SalesOrderLine;
 import com.pkm.salesbackend.domain.so.entity.Status;
+import com.pkm.salesbackend.domain.so.dto.HqSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderApproveRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
@@ -490,10 +491,26 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         return SalesOrderResponse.from(order);
     }
 
+    @Override
+    public HqSalesOrderKpiResponse getHqKpis(String userSub) {
+        // 본사(ADMIN·HQ_*)만 조회 가능. 전 지점 전역 집계.
+        UserInfo user = salesUserClient.findBySub(userSub)
+                .orElseThrow(() -> new UserNotFoundException(userSub));
+        if (!HQ_ROLES.contains(user.role())) {
+            throw new ForbiddenRoleException("본사 권한이 필요합니다.");
+        }
+
+        long totalActiveCount = salesOrderRepository.countByStatusNotIn(KPI_INACTIVE_STATUSES);
+        long pendingApprovalCount = salesOrderRepository.countByStatus(Status.REQUESTED);
+        return new HqSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount);
+    }
+
     // ── 공통 해소 헬퍼 ─────────────────────────────────────────
     private static final Set<String> BRANCH_ROLES = Set.of("BRANCH_STAFF", "BRANCH_MANAGER");
     private static final Set<String> HQ_ROLES = Set.of("ADMIN", "HQ_MANAGER", "HQ_STAFF");
     private static final Set<String> APPROVE_ROLES = Set.of("ADMIN", "HQ_MANAGER");
+    // 본사 KPI 활성 발주 집계에서 제외할 상태.
+    private static final List<Status> KPI_INACTIVE_STATUSES = List.of(Status.DRAFT, Status.CANCELED, Status.REJECTED);
     private static final List<Status> HQ_HIDDEN_STATUSES = List.of(Status.DRAFT, Status.CANCELED);
     private static final Set<Integer> ALLOWED_PAGE_SIZES = Set.of(10, 20, 50);
 

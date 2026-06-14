@@ -40,11 +40,12 @@ public class SalesOrderLine extends BaseTime {
     private String unitSnapshot;
 
     @Column(nullable = false)
-    private Integer quantity;
+    private int quantity;
 
-    // 충족(입고) 수량 — 생성 시 0, 입고 등록(DELIVERED) 시 quantity로 채워진다.
+    // 충족(입고) 수량 — 생성 시 0, 입고 등록(DELIVERED) 시 quantity로 채워진다. null 없음(원시 int + NOT NULL).
+    @Column(nullable = false)
     @Builder.Default
-    private Integer fulfilledQuantity = 0;
+    private int fulfilledQuantity = 0;
 
     public void applySnapshot(String name, int unitPrice, String unit) {
         this.nameSnapshot = name;

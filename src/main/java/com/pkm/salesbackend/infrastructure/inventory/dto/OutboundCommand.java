@@ -1,5 +1,7 @@
 package com.pkm.salesbackend.infrastructure.inventory.dto;
 
+import jakarta.validation.constraints.Positive;
+
 import java.util.List;
 
 /**
@@ -12,5 +14,5 @@ public record OutboundCommand(
         String soNumber,
         List<Item> items
 ) {
-    public record Item(String sku, int quantity) {}
+    public record Item(String sku, @Positive int quantity) {}
 }

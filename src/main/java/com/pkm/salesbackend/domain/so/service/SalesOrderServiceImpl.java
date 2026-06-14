@@ -433,6 +433,13 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 5. Inventory 출고 처리(재고 차감) — all-or-nothing. soNumber는 재시도 멱등키.
         //    재고 충분성은 Inventory가 단일 진실원본으로 검증한다(여기서 선검증하지 않아 타 도메인 호출·결합을 줄임).
         //    실패 분기는 Inventory 응답을 클라이언트가 예외로 변환: 미취급(행 없음) → 404, 가용 부족 → 422. 예외 시 전체 롤백.
+        //
+        //    ⚠️ 알려진 리스크 (dual-write / 분산 트랜잭션 정합성):
+        //    @Transactional은 로컬(Sales) DB만 롤백하며, 이미 끝난 Inventory 차감은 되돌리지 못한다.
+        //    아래 출고 호출이 성공한 뒤 본 트랜잭션 커밋이 실패하면(낙관적 락 충돌·DB 오류 등)
+        //    "Inventory는 차감됐는데 주문은 REQUESTED로 남는" 불일치가 발생할 수 있다.
+        //    soNumber 멱등키는 재시도 시 중복 차감을 막아줄 뿐, 불일치 자체를 막지는 못한다.
+        //    실연동 시 보상 트랜잭션(출고 취소 호출)·Outbox·정합성 점검 배치 중 하나로 보강 필요.
         List<OutboundCommand.Item> items = requiredBySku.entrySet().stream()
                 .map(e -> new OutboundCommand.Item(e.getKey(), e.getValue()))
                 .toList();

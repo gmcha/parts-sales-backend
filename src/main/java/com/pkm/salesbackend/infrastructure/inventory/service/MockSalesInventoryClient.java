@@ -110,7 +110,7 @@ public class MockSalesInventoryClient implements SalesInventoryClient {
         if (command.items() == null || command.items().isEmpty()) {
             throw new IllegalArgumentException("items must not be empty");
         }
-        // Mock은 재고를 실제로 차감하지 않고 204(성공)를 흉내 낸다 — 재고 충분 검증은 호출자(Sales)가 선검증한다.
+        // Mock은 재고를 실제로 차감하지 않고 204(성공)를 흉내 낸다
         // (실연동 시 RestClient로 StockOutboundRequest를 POST하고 204를 기대.)
     }
 

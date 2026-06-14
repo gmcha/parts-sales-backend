@@ -11,6 +11,7 @@ import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderLineRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderListResponse;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderRejectRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderSearchCondition;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderLineAggregate;
@@ -410,7 +411,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 1. 요청자 — 본사 ADMIN·HQ_MANAGER만 승인 가능. (HQ_STAFF·지점 불가)
         UserInfo user = salesUserClient.findBySub(userSub)
                 .orElseThrow(() -> new UserNotFoundException(userSub));
-        validateRole(user, APPROVE_ROLES, "발주 요청 승인은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
+        validateRole(user, HQ_DECISION_ROLES, "발주 요청 승인은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
 
         // 2. 대상 조회 + 상태 검증 — REQUESTED만 승인 가능.
         SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
@@ -569,10 +570,30 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         return SalesOrderResponse.from(order);
     }
 
+    @Override
+    @Transactional
+    public SalesOrderResponse rejectSalesOrder(String userSub, String soNumber, SalesOrderRejectRequest request) {
+        // 1. 요청자 — 본사 ADMIN·HQ_MANAGER만 거절 가능(승인과 동일 권한). 본사는 전 지점 대상.
+        UserInfo user = salesUserClient.findBySub(userSub)
+                .orElseThrow(() -> new UserNotFoundException(userSub));
+        validateRole(user, HQ_DECISION_ROLES, "발주 요청 거절은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
+
+        // 2. 대상 조회.
+        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+
+        // 3. REQUESTED → REJECTED 전이 + rejected*·거절 사유(rejectCause·rejectNote) 기록. (상태 검증은 엔티티가 수행)
+        order.reject(user.employeeNumber(), user.name(),
+                request.rejectCause(), request.rejectNote(), OffsetDateTime.now(clock));
+
+        return SalesOrderResponse.from(order);
+    }
+
     // ── 공통 해소 헬퍼 ─────────────────────────────────────────
     private static final Set<String> BRANCH_ROLES = Set.of("BRANCH_STAFF", "BRANCH_MANAGER");
     private static final Set<String> HQ_ROLES = Set.of("ADMIN", "HQ_MANAGER", "HQ_STAFF");
-    private static final Set<String> APPROVE_ROLES = Set.of("ADMIN", "HQ_MANAGER");
+    // 본사 의사결정(승인/거절) 권한 — REQUESTED를 SHIPPED 또는 REJECTED로 전이.
+    private static final Set<String> HQ_DECISION_ROLES = Set.of("ADMIN", "HQ_MANAGER");
     // 본사 KPI 활성 발주 집계에서 제외할 상태.
     private static final List<Status> KPI_INACTIVE_STATUSES = List.of(Status.DRAFT, Status.CANCELED, Status.REJECTED);
     // 지점 KPI 전체 발주 집계에서 제외할 상태 (본사와 달리 DRAFT는 포함).

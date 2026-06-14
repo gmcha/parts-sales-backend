@@ -7,6 +7,7 @@ import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderLineResponse;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderRejectRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderListResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderSearchCondition;
@@ -188,6 +189,21 @@ public class SalesOrderController {
             @RequestBody @Valid SalesOrderApproveRequest request) {
 
         return ResponseEntity.ok(salesOrderService.approveSalesOrder(userSub, soNumber, request));
+    }
+
+    @Operation(
+            summary = "발주 요청 거절(REQUESTED → REJECTED) [본사]",
+            description = "본사(ADMIN·HQ_MANAGER)가 발주 요청을 거절한다(승인의 반대). "
+                    + "상태를 REJECTED로 전이하며 rejected* 스냅샷을 기록한다.")
+    @PatchMapping("/api/sales-orders/{soNumber}/reject")
+    public ResponseEntity<SalesOrderResponse> rejectSalesOrder(
+            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
+            @RequestHeader("X-User-Sub") String userSub,
+            @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
+            @PathVariable String soNumber,
+            @RequestBody @Valid SalesOrderRejectRequest request) {
+
+        return ResponseEntity.ok(salesOrderService.rejectSalesOrder(userSub, soNumber, request));
     }
 
     @Operation(

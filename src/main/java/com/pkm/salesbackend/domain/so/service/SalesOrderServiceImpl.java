@@ -22,6 +22,7 @@ import com.pkm.salesbackend.domain.so.exception.ItemNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.SalesOrderNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.UserNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.WarehouseNotFoundException;
+import com.pkm.salesbackend.infrastructure.inventory.dto.InboundCommand;
 import com.pkm.salesbackend.infrastructure.inventory.dto.OutboundCommand;
 import com.pkm.salesbackend.infrastructure.inventory.dto.StockInfo;
 import com.pkm.salesbackend.infrastructure.inventory.dto.WarehouseInfo;
@@ -467,7 +468,23 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 입고 등록할 수 있습니다.");
         }
 
-        // 4. SHIPPED → DELIVERED 전이 + 전 라인 완전 충족 + received* 스냅샷. (상태 검증은 엔티티가 수행)
+        // 4. 라인 sku별 수량 집계 (전량 도착 가정 — 주문 수량 그대로 입고).
+        List<SalesOrderLine> lines = order.getLines();
+        Map<String, Integer> inboundBySku = new HashMap<>();
+        for (SalesOrderLine line : lines) {
+            inboundBySku.merge(line.getSku(), line.getQuantity(), Integer::sum);
+        }
+
+        // 5. Inventory 지점 입고 처리(수령 지점 창고 재고 +) — all-or-nothing. soNumber는 재시도 멱등키.
+        //    출고(approve)와 대칭: 출고는 toWarehouse −, 입고는 fromWarehouse(=수령 지점) +.
+        //    ⚠️ 알려진 리스크 (dual-write): approve와 동일하게 외부 입고 성공 후 본 트랜잭션 커밋이 실패하면
+        //    "지점 재고는 +됐는데 주문은 SHIPPED로 남는" 불일치 가능. 실연동 시 보상·Outbox·정합성 배치로 보강 필요.
+        List<InboundCommand.Item> items = inboundBySku.entrySet().stream()
+                .map(e -> new InboundCommand.Item(e.getKey(), e.getValue()))
+                .toList();
+        salesInventoryClient.requestInbound(new InboundCommand(order.getFromWarehouseCode(), soNumber, items));
+
+        // 6. 입고 성공 → SHIPPED → DELIVERED 전이 + 전 라인 완전 충족 + received* 스냅샷. (상태 검증은 엔티티가 수행)
         order.deliver(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
 
         return SalesOrderResponse.from(order);

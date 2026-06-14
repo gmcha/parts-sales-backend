@@ -37,4 +37,10 @@ public interface SalesOrderService {
      * → SalesOrder를 SHIPPED로 전이하고 approved*·shippedAt·toWarehouse 스냅샷을 기록한다.
      */
     SalesOrderResponse approveSalesOrder(String userSub, String soNumber, SalesOrderApproveRequest request);
+
+    /**
+     * 입고 등록(=수령). 지점 사용자(BRANCH_*)가 본인 소속 창고의 SHIPPED 발주를 DELIVERED로 전이한다.
+     * 전량 도착 가정 — 각 라인 fulfilledQuantity를 quantity와 동일하게 채우고 received* 스냅샷을 기록한다.
+     */
+    SalesOrderResponse deliverSalesOrder(String userSub, String soNumber);
 }

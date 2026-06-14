@@ -50,6 +50,11 @@ public class SalesOrderLine extends BaseTime {
         this.unitSnapshot = unit;
     }
 
+    /** 입고 등록 시 전량 도착 가정 — 충족 수량을 주문 수량과 동일하게 채운다. */
+    public void fulfillCompletely() {
+        this.fulfilledQuantity = this.quantity;
+    }
+
     /** 연관관계 편의 메서드(SalesOrder.addLine)에서 양쪽을 함께 세팅하기 위해 호출한다. */
     void assignSalesOrder(SalesOrder salesOrder) {
         this.salesOrder = salesOrder;

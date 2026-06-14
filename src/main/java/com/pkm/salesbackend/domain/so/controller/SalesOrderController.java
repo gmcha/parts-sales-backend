@@ -158,4 +158,19 @@ public class SalesOrderController {
 
         return ResponseEntity.ok(salesOrderService.approveSalesOrder(userSub, soNumber, request));
     }
+
+    @Operation(
+            summary = "입고 등록(SHIPPED → DELIVERED) [지점]",
+            description = "지점 사용자(BRANCH_*)가 본인 소속 창고의 SHIPPED 발주를 입고 등록한다. "
+                    + "모든 수량이 빠짐없이 도착했다고 가정하여 각 라인 fulfilledQuantity를 quantity와 동일하게 채우고, "
+                    + "상태를 DELIVERED로 전이하며 received* 스냅샷을 기록한다.")
+    @PatchMapping("/api/sales-orders/{soNumber}/deliver")
+    public ResponseEntity<SalesOrderResponse> deliverSalesOrder(
+            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
+            @RequestHeader("X-User-Sub") String userSub,
+            @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
+            @PathVariable String soNumber) {
+
+        return ResponseEntity.ok(salesOrderService.deliverSalesOrder(userSub, soNumber));
+    }
 }

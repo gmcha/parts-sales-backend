@@ -174,6 +174,24 @@ public class SalesOrder extends BaseTime {
         this.status = Status.SHIPPED;
     }
 
+    /**
+     * 입고 등록(=수령). 지점 사용자(BRANCH_*)가 SHIPPED를 DELIVERED로 전이한다.
+     * 모든 수량이 빠짐없이 도착했다고 가정하므로 전 라인의 fulfilledQuantity를 quantity와 동일하게 채운다.
+     * received*는 수령 처리한 로그인 사용자·현시각으로 기록한다.
+     * <p>불변식: SHIPPED만 입고 등록 가능.
+     */
+    public void deliver(String receivedBy, String receivedName, OffsetDateTime now) {
+        if (this.status != Status.SHIPPED) {
+            throw new InvalidSalesOrderException(
+                    "SHIPPED 상태인 발주 요청만 입고 등록할 수 있습니다: 현재 상태=" + this.status);
+        }
+        this.status = Status.DELIVERED;
+        this.receivedBy = receivedBy;
+        this.receivedName = receivedName;
+        this.receivedAt = now;
+        this.lines.forEach(SalesOrderLine::fulfillCompletely);
+    }
+
     public void submit(String employeeNumber, String name, OffsetDateTime now) {
         // 불변식: DRAFT만 REQUESTED로 전이 가능. 이미 제출/이후 단계의 주문을 되돌리지 못하게 막는다.
         if (this.status != Status.DRAFT) {

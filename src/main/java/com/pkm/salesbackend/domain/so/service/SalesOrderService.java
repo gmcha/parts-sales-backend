@@ -57,4 +57,10 @@ public interface SalesOrderService {
      * 전체 발주 수(CANCELED·REJECTED 제외, DRAFT 포함)·승인 대기(REQUESTED)·도착 대기(SHIPPED).
      */
     BranchSalesOrderKpiResponse getBranchKpis(String userSub);
+
+    /**
+     * DRAFT 발주 요청 삭제. 지점(BRANCH_*)이 본인 소속 창고의 DRAFT를 삭제한다.
+     * 연관 SalesOrderLine도 함께 삭제(cascade)된다. DRAFT가 아니면 삭제할 수 없다.
+     */
+    void deleteDraft(String userSub, String soNumber);
 }

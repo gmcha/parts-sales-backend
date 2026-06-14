@@ -521,6 +521,31 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         return new BranchSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount, pendingArrivalCount);
     }
 
+    @Override
+    @Transactional
+    public void deleteDraft(String userSub, String soNumber) {
+        // 1. 요청자 — 지점 사용자(BRANCH_*)만 삭제 가능.
+        UserInfo user = requireBranchUser(userSub, "발주 요청 삭제는 지점 사용자만 가능합니다.");
+
+        // 2. 대상 조회.
+        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+
+        // 3. 본인 소속 창고의 발주만 — 타 지점 발주 삭제 차단.
+        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 삭제할 수 있습니다.");
+        }
+
+        // 4. DRAFT만 삭제 가능 — 제출 이후 단계는 이력이므로 삭제 금지.
+        if (order.getStatus() != Status.DRAFT) {
+            throw new InvalidSalesOrderException(
+                    "DRAFT 상태인 발주 요청만 삭제할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
+        }
+
+        // 5. 삭제 — cascade=ALL + orphanRemoval로 연관 SalesOrderLine도 함께 삭제된다.
+        salesOrderRepository.delete(order);
+    }
+
     // ── 공통 해소 헬퍼 ─────────────────────────────────────────
     private static final Set<String> BRANCH_ROLES = Set.of("BRANCH_STAFF", "BRANCH_MANAGER");
     private static final Set<String> HQ_ROLES = Set.of("ADMIN", "HQ_MANAGER", "HQ_STAFF");

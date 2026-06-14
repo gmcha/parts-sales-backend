@@ -63,4 +63,10 @@ public interface SalesOrderService {
      * 연관 SalesOrderLine도 함께 삭제(cascade)된다. DRAFT가 아니면 삭제할 수 없다.
      */
     void deleteDraft(String userSub, String soNumber);
+
+    /**
+     * 발주 요청 취소(REQUESTED → CANCELED). 지점 매니저(BRANCH_MANAGER)가 본인 소속 창고의 REQUESTED를 취소한다.
+     * canceled* 스냅샷을 기록한다.
+     */
+    SalesOrderResponse cancelSalesOrder(String userSub, String soNumber);
 }

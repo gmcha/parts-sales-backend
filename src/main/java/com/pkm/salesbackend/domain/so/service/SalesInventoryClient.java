@@ -1,5 +1,6 @@
 package com.pkm.salesbackend.domain.so.service;
 
+import com.pkm.salesbackend.infrastructure.inventory.dto.InboundCommand;
 import com.pkm.salesbackend.infrastructure.inventory.dto.OutboundCommand;
 import com.pkm.salesbackend.infrastructure.inventory.dto.StockInfo;
 import com.pkm.salesbackend.infrastructure.inventory.dto.WarehouseInfo;
@@ -18,6 +19,12 @@ public interface SalesInventoryClient {
      * 전 항목 성공 또는 전체 실패(all-or-nothing). 성공 시 정상 반환, 실패 시 구현체가 예외를 던진다.
      */
     void requestOutbound(@NotNull OutboundCommand command);
+
+    /**
+     * 지점 입고 처리(재고 증가) 요청 — 발주 도착 확인(입고 등록) 시 수령 지점 창고 재고를 증가시킨다.
+     * 전 항목 성공 또는 전체 실패(all-or-nothing). 성공 시 정상 반환, 실패 시 구현체가 예외를 던진다.
+     */
+    void requestInbound(@NotNull InboundCommand command);
 
     /**
      * 특정 창고의 여러 SKU 재고를 한 번에 조회 (N+1 방지). key = sku.

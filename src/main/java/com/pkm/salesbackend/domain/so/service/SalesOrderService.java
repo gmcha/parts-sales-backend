@@ -1,5 +1,6 @@
 package com.pkm.salesbackend.domain.so.service;
 
+import com.pkm.salesbackend.domain.so.dto.BranchSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.HqSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderApproveRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
@@ -50,4 +51,10 @@ public interface SalesOrderService {
      * 전 지점 전역 집계 — 활성 발주 수(DRAFT·CANCELED·REJECTED 제외)와 승인 대기 수(REQUESTED).
      */
     HqSalesOrderKpiResponse getHqKpis(String userSub);
+
+    /**
+     * 지점(Branch) 화면 발주 KPI 3종 집계. 지점(BRANCH_*)만 조회 가능하며 자기 소속 창고 발주만 집계한다.
+     * 전체 발주 수(CANCELED·REJECTED 제외, DRAFT 포함)·승인 대기(REQUESTED)·도착 대기(SHIPPED).
+     */
+    BranchSalesOrderKpiResponse getBranchKpis(String userSub);
 }

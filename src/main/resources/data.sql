@@ -13,7 +13,7 @@ INSERT INTO sales_order (so_number, from_warehouse_code, from_warehouse_name, to
                          total_amount, note, reject_cause, reject_note,
                          created_at, updated_at)
 VALUES
-    ('SO-2026-0001', 'WH-BR-001', NULL, 'WH-HQ-001', NULL,
+    ('SO-2026-0001', 'WH-BR-001', '강남 1지점', 'WH-HQ-001', '본사 중앙창고',
      'DELIVERED',
      '2026-04-19', 'BR002', '정민수',
      '2026-04-20', 'BR001', '이상철',
@@ -23,9 +23,9 @@ VALUES
      '2026-04-21',
      '2026-04-22', 'BR002', '정민수',
      535000, '정상 도착 완료', NULL, NULL,
-     NOW(), NOW()),
+     '2026-04-19', '2026-04-22'),
 
-    ('SO-2026-0002', 'WH-BR-001', NULL, 'WH-HQ-001', NULL,
+    ('SO-2026-0002', 'WH-BR-001', '강남 1지점', 'WH-HQ-001', '본사 중앙창고',
      'SHIPPED',
      '2026-05-14', 'BR002', '정민수',
      '2026-05-15', 'BR001', '이상철',
@@ -35,9 +35,9 @@ VALUES
      '2026-05-16',
      NULL, NULL, NULL,
      590000, '도착 확인 대기', NULL, NULL,
-     NOW(), NOW()),
+     '2026-05-14', '2026-05-16'),
 
-    ('SO-2026-0003', 'WH-BR-001', NULL, 'WH-HQ-001', NULL,
+    ('SO-2026-0003', 'WH-BR-001', '강남 1지점', 'WH-HQ-001', '본사 중앙창고',
      'SHIPPED',
      '2026-05-21', 'BR002', '정민수',
      '2026-05-22', 'BR001', '이상철',
@@ -47,9 +47,9 @@ VALUES
      '2026-05-23',
      NULL, NULL, NULL,
      1258000, '정민수 정비사 모바일 등록 출고 완료', NULL, NULL,
-     NOW(), NOW()),
+     '2026-05-21', '2026-05-23'),
 
-    ('SO-2026-0004', 'WH-BR-001', NULL, 'WH-HQ-001', NULL,
+    ('SO-2026-0004', 'WH-BR-001', '강남 1지점', 'WH-HQ-001', '본사 중앙창고',
      'REQUESTED',
      '2026-05-24', 'BR002', '정민수',
      '2026-05-25', 'BR001', '이상철',
@@ -59,7 +59,7 @@ VALUES
      NULL,
      NULL, NULL, NULL,
      255000, '본사 검토 대기', NULL, NULL,
-     NOW(), NOW())
+     '2026-05-24', '2026-05-25')
 
 ON CONFLICT (so_number) DO NOTHING;
 

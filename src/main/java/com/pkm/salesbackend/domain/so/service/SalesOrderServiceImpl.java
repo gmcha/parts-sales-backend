@@ -546,6 +546,29 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         salesOrderRepository.delete(order);
     }
 
+    @Override
+    @Transactional
+    public SalesOrderResponse cancelSalesOrder(String userSub, String soNumber) {
+        // 1. 요청자 — BRANCH_MANAGER만 취소 가능.
+        UserInfo user = salesUserClient.findBySub(userSub)
+                .orElseThrow(() -> new UserNotFoundException(userSub));
+        validateRole(user, "BRANCH_MANAGER", "발주 요청 취소는 BRANCH_MANAGER만 가능합니다.");
+
+        // 2. 대상 조회.
+        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+
+        // 3. 본인 소속 창고의 발주만 — 타 지점 발주 취소 차단.
+        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 취소할 수 있습니다.");
+        }
+
+        // 4. REQUESTED → CANCELED 전이 + canceled* 스냅샷. (상태 검증은 엔티티가 수행)
+        order.cancel(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
+
+        return SalesOrderResponse.from(order);
+    }
+
     // ── 공통 해소 헬퍼 ─────────────────────────────────────────
     private static final Set<String> BRANCH_ROLES = Set.of("BRANCH_STAFF", "BRANCH_MANAGER");
     private static final Set<String> HQ_ROLES = Set.of("ADMIN", "HQ_MANAGER", "HQ_STAFF");

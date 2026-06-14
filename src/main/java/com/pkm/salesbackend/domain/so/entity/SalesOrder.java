@@ -203,4 +203,20 @@ public class SalesOrder extends BaseTime {
         this.requestedName = name;
         this.requestedAt = now;
     }
+
+    /**
+     * 발주 요청 취소. 지점 매니저(BRANCH_MANAGER)가 REQUESTED를 CANCELED로 전이한다.
+     * canceled*는 취소한 로그인 사용자·현시각으로 기록한다.
+     * <p>불변식: REQUESTED만 취소 가능. (승인/출고 이후 단계는 취소 불가)
+     */
+    public void cancel(String employeeNumber, String name, OffsetDateTime now) {
+        if (this.status != Status.REQUESTED) {
+            throw new InvalidSalesOrderException(
+                    "REQUESTED 상태인 발주 요청만 취소할 수 있습니다: 현재 상태=" + this.status);
+        }
+        this.status = Status.CANCELED;
+        this.canceledBy = employeeNumber;
+        this.canceledName = name;
+        this.canceledAt = now;
+    }
 }

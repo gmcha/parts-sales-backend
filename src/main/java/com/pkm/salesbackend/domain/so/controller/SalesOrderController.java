@@ -160,6 +160,20 @@ public class SalesOrderController {
     }
 
     @Operation(
+            summary = "발주 요청 취소(REQUESTED → CANCELED) [지점]",
+            description = "지점 매니저(BRANCH_MANAGER)가 본인 소속 창고의 REQUESTED 발주를 취소한다. "
+                    + "상태를 CANCELED로 전이하며 canceled* 스냅샷을 기록한다.")
+    @PatchMapping("/api/sales-orders/{soNumber}/cancel")
+    public ResponseEntity<SalesOrderResponse> cancelSalesOrder(
+            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
+            @RequestHeader("X-User-Sub") String userSub,
+            @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
+            @PathVariable String soNumber) {
+
+        return ResponseEntity.ok(salesOrderService.cancelSalesOrder(userSub, soNumber));
+    }
+
+    @Operation(
             summary = "발주 요청 승인(REQUESTED → SHIPPED) [본사]",
             description = "본사(ADMIN·HQ_MANAGER)가 발주 요청을 승인한다. 승인과 동시에 출고로 처리된다. "
                     + "출고 창고(toWarehouse)의 재고가 라인별 수량만큼 충분한지 검증한 뒤 Inventory에 출고 처리(재고 차감)를 요청하고, "

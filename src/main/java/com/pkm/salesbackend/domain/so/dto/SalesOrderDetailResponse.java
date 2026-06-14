@@ -83,7 +83,7 @@ public record SalesOrderDetailResponse(
                     e.getUnitPriceSnapshot(),
                     e.getUnitSnapshot(),
                     e.getQuantity(),
-                    e.getFulfilledQuantity() != null ? e.getFulfilledQuantity() : 0,  // 테이블 default 0
+                    e.getFulfilledQuantity(),
                     stock != null ? new Stock(stock.currentStock(), stock.safetyStock()) : null,
                     e.getCreatedAt(),
                     e.getUpdatedAt()

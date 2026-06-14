@@ -1,5 +1,6 @@
 package com.pkm.salesbackend.domain.so.service;
 
+import com.pkm.salesbackend.domain.so.dto.SalesOrderApproveRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
@@ -29,4 +30,11 @@ public interface SalesOrderService {
     SalesOrderResponse updateDraft(String userSub, String soNumber, SalesOrderCreateRequest request);
 
     SalesOrderResponse submitSalesOrder(String userSub, String soNumber);
+
+    /**
+     * 발주 요청 승인(=출고). 본사(ADMIN·HQ_MANAGER)만 가능.
+     * 출고 창고(toWarehouse) 존재·활성 검증 → 라인별 재고 충분 검증 → Inventory 출고 처리(재고 차감)
+     * → SalesOrder를 SHIPPED로 전이하고 approved*·shippedAt·toWarehouse 스냅샷을 기록한다.
+     */
+    SalesOrderResponse approveSalesOrder(String userSub, String soNumber, SalesOrderApproveRequest request);
 }

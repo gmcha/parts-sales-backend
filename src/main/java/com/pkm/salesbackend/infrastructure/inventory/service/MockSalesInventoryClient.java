@@ -1,6 +1,7 @@
 package com.pkm.salesbackend.infrastructure.inventory.service;
 
 import com.pkm.salesbackend.domain.so.service.SalesInventoryClient;
+import com.pkm.salesbackend.infrastructure.inventory.dto.OutboundCommand;
 import com.pkm.salesbackend.infrastructure.inventory.dto.StockInfo;
 import com.pkm.salesbackend.infrastructure.inventory.dto.WarehouseInfo;
 import org.springframework.context.annotation.Profile;
@@ -98,6 +99,19 @@ public class MockSalesInventoryClient implements SalesInventoryClient {
     @Override
     public Optional<WarehouseInfo> findWarehouseByCode(String code) {
         return Optional.ofNullable(FAKE_WAREHOUSES.get(code));
+    }
+
+    @Override
+    public void requestOutbound(OutboundCommand command) {
+        // 계약 강제: command·항목 not null, items not empty. (실제 Inventory의 @Valid 검증을 흉내)
+        Objects.requireNonNull(command, "command must not be null");
+        Objects.requireNonNull(command.warehouseCode(), "warehouseCode must not be null");
+        Objects.requireNonNull(command.soNumber(), "soNumber must not be null");
+        if (command.items() == null || command.items().isEmpty()) {
+            throw new IllegalArgumentException("items must not be empty");
+        }
+        // Mock은 재고를 실제로 차감하지 않고 204(성공)를 흉내 낸다
+        // (실연동 시 RestClient로 StockOutboundRequest를 POST하고 204를 기대.)
     }
 
     @Override

@@ -153,6 +153,27 @@ public class SalesOrder extends BaseTime {
         this.draftAt = now;
     }
 
+    /**
+     * 발주 요청 승인(=출고). 본사(ADMIN·HQ_MANAGER)가 REQUESTED를 SHIPPED로 전이한다.
+     * 승인과 동시에 출고가 일어난다는 전제로 approvedAt·shippedAt을 함께 현시각으로 찍고,
+     * 출고 창고(toWarehouse) 스냅샷도 이 시점에 기록한다.
+     * <p>불변식: REQUESTED만 승인 가능. (이미 출고/이후 단계의 주문 재승인 방지)
+     */
+    public void approve(String toWarehouseCode, String toWarehouseName,
+                        String approvedBy, String approvedName, OffsetDateTime now) {
+        if (this.status != Status.REQUESTED) {
+            throw new InvalidSalesOrderException(
+                    "REQUESTED 상태인 발주 요청만 승인할 수 있습니다: 현재 상태=" + this.status);
+        }
+        this.toWarehouseCode = toWarehouseCode;
+        this.toWarehouseName = toWarehouseName;
+        this.approvedBy = approvedBy;
+        this.approvedName = approvedName;
+        this.approvedAt = now;
+        this.shippedAt = now;       // 승인 == 즉시 출고
+        this.status = Status.SHIPPED;
+    }
+
     public void submit(String employeeNumber, String name, OffsetDateTime now) {
         // 불변식: DRAFT만 REQUESTED로 전이 가능. 이미 제출/이후 단계의 주문을 되돌리지 못하게 막는다.
         if (this.status != Status.DRAFT) {

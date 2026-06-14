@@ -1,5 +1,6 @@
 package com.pkm.salesbackend.domain.so.service;
 
+import com.pkm.salesbackend.infrastructure.inventory.dto.OutboundCommand;
 import com.pkm.salesbackend.infrastructure.inventory.dto.StockInfo;
 import com.pkm.salesbackend.infrastructure.inventory.dto.WarehouseInfo;
 import jakarta.validation.constraints.NotEmpty;
@@ -11,6 +12,12 @@ import java.util.Optional;
 
 public interface SalesInventoryClient {
     Optional<WarehouseInfo> findWarehouseByCode(String code);
+
+    /**
+     * 출고 처리(재고 차감) 요청 — 발주 승인 시 출고 창고 재고를 차감한다.
+     * 전 항목 성공 또는 전체 실패(all-or-nothing). 성공 시 정상 반환, 실패 시 구현체가 예외를 던진다.
+     */
+    void requestOutbound(@NotNull OutboundCommand command);
 
     /**
      * 특정 창고의 여러 SKU 재고를 한 번에 조회 (N+1 방지). key = sku.

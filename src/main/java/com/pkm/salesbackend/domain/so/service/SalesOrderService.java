@@ -7,6 +7,7 @@ import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderListResponse;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderRejectRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderSearchCondition;
 import com.pkm.salesbackend.global.common.PageResponse;
@@ -69,4 +70,10 @@ public interface SalesOrderService {
      * canceled* 스냅샷을 기록한다.
      */
     SalesOrderResponse cancelSalesOrder(String userSub, String soNumber);
+
+    /**
+     * 발주 요청 거절(REQUESTED → REJECTED). 본사(ADMIN·HQ_MANAGER)가 승인의 반대로 거절한다.
+     * rejected* 스냅샷을 기록한다.
+     */
+    SalesOrderResponse rejectSalesOrder(String userSub, String soNumber, SalesOrderRejectRequest request);
 }

@@ -219,4 +219,23 @@ public class SalesOrder extends BaseTime {
         this.canceledName = name;
         this.canceledAt = now;
     }
+
+    /**
+     * 발주 요청 거절(승인의 반대). 본사(ADMIN·HQ_MANAGER)가 REQUESTED를 REJECTED로 전이한다.
+     * rejected*는 거절한 로그인 사용자·현시각으로 기록한다.
+     * <p>불변식: REQUESTED만 거절 가능.
+     */
+    public void reject(String employeeNumber, String name,
+                       RejectCause rejectCause, String rejectNote, OffsetDateTime now) {
+        if (this.status != Status.REQUESTED) {
+            throw new InvalidSalesOrderException(
+                    "REQUESTED 상태인 발주 요청만 거절할 수 있습니다: 현재 상태=" + this.status);
+        }
+        this.status = Status.REJECTED;
+        this.rejectedBy = employeeNumber;
+        this.rejectedName = name;
+        this.rejectedAt = now;
+        this.rejectCause = rejectCause;
+        this.rejectNote = rejectNote;
+    }
 }

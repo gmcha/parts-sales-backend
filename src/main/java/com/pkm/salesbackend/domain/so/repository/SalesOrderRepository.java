@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.OffsetDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -18,6 +19,12 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
     Optional<String> findLatestSoNumberByPrefix(@Param("prefix") String prefix);
 
     Optional<SalesOrder> findBySoNumber(String soNumber);
+
+    /** 특정 상태의 발주 건수. (본사 KPI: 승인 대기=REQUESTED) */
+    long countByStatus(Status status);
+
+    /** 지정 상태들을 제외한 발주 건수. (본사 KPI 활성 발주: DRAFT·CANCELED·REJECTED 제외) */
+    long countByStatusNotIn(Collection<Status> statuses);
 
     /**
      * 발주 요청 목록 검색.

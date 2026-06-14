@@ -132,6 +132,21 @@ public class SalesOrderController {
     }
 
     @Operation(
+            summary = "DRAFT 발주 요청 삭제 [지점]",
+            description = "지점 사용자(BRANCH_*)가 본인 소속 창고의 DRAFT 발주 요청을 삭제한다. "
+                    + "연관된 SalesOrderLine도 함께 삭제된다. DRAFT가 아니면 삭제할 수 없다. 성공 시 204.")
+    @DeleteMapping("/api/sales-orders/{soNumber}")
+    public ResponseEntity<Void> deleteDraft(
+            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
+            @RequestHeader("X-User-Sub") String userSub,
+            @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
+            @PathVariable String soNumber) {
+
+        salesOrderService.deleteDraft(userSub, soNumber);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(
             summary = "발주 요청 제출(DRAFT → REQUESTED) [지점]",
             description = "지점 매니저(BRANCH_MANAGER)가 본인 소속 창고의 DRAFT를 제출한다. ")
     @PatchMapping("/api/sales-orders/{soNumber}/submit")

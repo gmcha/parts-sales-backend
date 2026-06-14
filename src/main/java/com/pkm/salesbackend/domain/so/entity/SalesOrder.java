@@ -8,6 +8,7 @@ import lombok.*;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 @Entity
 @Table(name = "sales_order")
@@ -231,6 +232,8 @@ public class SalesOrder extends BaseTime {
             throw new InvalidSalesOrderException(
                     "REQUESTED 상태인 발주 요청만 거절할 수 있습니다: 현재 상태=" + this.status);
         }
+        // 거절 사유는 필수 — 컨트롤러 검증을 우회하는 직접 호출에서도 사유 없는 REJECTED를 막는다.
+        Objects.requireNonNull(rejectCause, "거절 사유(rejectCause)는 필수입니다.");
         this.status = Status.REJECTED;
         this.rejectedBy = employeeNumber;
         this.rejectedName = name;

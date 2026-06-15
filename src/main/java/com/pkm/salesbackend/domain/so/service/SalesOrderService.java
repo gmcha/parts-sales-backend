@@ -38,14 +38,17 @@ public interface SalesOrderService {
      * 발주 요청 승인(=출고). 본사(ADMIN·HQ_MANAGER)만 가능.
      * 출고 창고(toWarehouse) 존재·활성 검증 → 라인별 재고 충분 검증 → Inventory 출고 처리(재고 차감)
      * → SalesOrder를 SHIPPED로 전이하고 approved*·shippedAt·toWarehouse 스냅샷을 기록한다.
+     * <p>위험 명령(출고)이므로 Idempotency-Key가 필수다(멱등성 §11). 누락 시 428, 완료 재요청은 원응답 replay.
      */
-    SalesOrderResponse approveSalesOrder(String userSub, String soNumber, SalesOrderApproveRequest request);
+    SalesOrderResponse approveSalesOrder(String userSub, String soNumber,
+                                         SalesOrderApproveRequest request, String idempotencyKey);
 
     /**
      * 입고 등록(=수령). 지점 사용자(BRANCH_*)가 본인 소속 창고의 SHIPPED 발주를 DELIVERED로 전이한다.
      * 전량 도착 가정 — 각 라인 fulfilledQuantity를 quantity와 동일하게 채우고 received* 스냅샷을 기록한다.
+     * <p>위험 명령(입고)이므로 Idempotency-Key가 필수다(멱등성 §11). 누락 시 428, 완료 재요청은 원응답 replay.
      */
-    SalesOrderResponse deliverSalesOrder(String userSub, String soNumber);
+    SalesOrderResponse deliverSalesOrder(String userSub, String soNumber, String idempotencyKey);
 
     /**
      * 본사(HQ) 화면 발주 KPI 2종 집계. 본사(ADMIN·HQ_*)만 조회 가능.

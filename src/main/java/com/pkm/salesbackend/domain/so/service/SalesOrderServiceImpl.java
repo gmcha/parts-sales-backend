@@ -18,6 +18,8 @@ import com.pkm.salesbackend.domain.so.repository.SalesOrderLineAggregate;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderLineRepository;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderRepository;
 import com.pkm.salesbackend.global.common.PageResponse;
+import com.pkm.salesbackend.global.config.TimeConfig;
+import com.pkm.salesbackend.global.idempotency.IdempotencyService;
 import com.pkm.salesbackend.domain.so.exception.ForbiddenRoleException;
 import com.pkm.salesbackend.domain.so.exception.InvalidRequestException;
 import com.pkm.salesbackend.domain.so.exception.InvalidSalesOrderException;
@@ -43,12 +45,12 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.Year;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -65,8 +67,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private final SalesUserClient salesUserClient;
     private final SalesItemClient salesItemClient;
     private final SalesInventoryClient salesInventoryClient;
+    private final IdempotencyService idempotencyService;
 
-    private static final ZoneOffset KST = ZoneOffset.ofHours(9);
     private static final int DEFAULT_RANGE_DAYS = 90;
     private static final long MAX_RANGE_DAYS = 365;
 
@@ -115,8 +117,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         if (ChronoUnit.DAYS.between(startDate, endDate) > MAX_RANGE_DAYS) {
             throw new InvalidRequestException("조회 기간은 최대 " + MAX_RANGE_DAYS + "일까지 가능합니다.");
         }
-        OffsetDateTime startInclusive = startDate.atStartOfDay().atOffset(KST);
-        OffsetDateTime endExclusive = endDate.plusDays(1).atStartOfDay().atOffset(KST);
+        // 시각의 단일 소스(TimeConfig.KST = Asia/Seoul) 재사용 — 고정 offset이 아니라 zone 규칙으로 변환.
+        OffsetDateTime startInclusive = startDate.atStartOfDay(TimeConfig.KST).toOffsetDateTime();
+        OffsetDateTime endExclusive = endDate.plusDays(1).atStartOfDay(TimeConfig.KST).toOffsetDateTime();
 
         // 3. 검색 조건 정리 + 페이징 조회
         // 정렬은 서버 고정 — 최신순(updatedAt DESC)만 지원. 클라이언트가 보낸 sort는 무시하고
@@ -177,8 +180,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
         if (BRANCH_ROLES.contains(user.role())) {
             // 지점은 타 지점 발주를 soNumber만 바꿔 들여다보지 못하도록 자기 창고로 한정.
+            // Tenancy 위반은 403이 아니라 404로 은닉한다(리소스 존재 사실 노출 방지 — 에러표준 §4).
+            // 메시지도 일반 not-found와 동일하게 맞춰 "존재하지만 권한 없음"과 "없음"을 구분 불가능하게 한다.
             if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-                throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 조회할 수 있습니다.");
+                throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
             }
         } else if (!HQ_ROLES.contains(user.role())) {
             throw new ForbiddenRoleException("발주 요청 상세 조회 권한이 없습니다.");
@@ -278,14 +283,16 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 1. 요청자 — 생성과 동일하게 지점 사용자(BRANCH_*)만
         UserInfo user = requireBranchUser(userSub, "임시저장 수정은 지점 사용자만 가능합니다.");
 
-        // 2. 대상 DRAFT 조회 + 상태·소속 검증 (타 지점 DRAFT 수정 차단)
+        // 2. 대상 DRAFT 조회 + 소속·상태 검증 (타 지점 DRAFT 수정 차단)
         SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                 .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+        // Tenancy 위반은 404로 은닉(에러표준 §4) — 상태(422)·권한(403) 오류보다 먼저 검사해
+        // 타 지점 발주의 존재·상태가 새지 않게 한다(예: 422 "현재 상태=REQUESTED"로 존재가 노출되는 것을 차단).
+        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
+        }
         if (order.getStatus() != Status.DRAFT) {
             throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 수정할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
-        }
-        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 수정할 수 있습니다.");
         }
 
         List<SalesOrderLineRequest> reqLines = request.lines() != null ? request.lines() : List.of();
@@ -359,21 +366,28 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     @Transactional
     public SalesOrderResponse submitSalesOrder(String userSub, String soNumber) {
-        // 1. 요청자 확인 — BRANCH_MANAGER만 가능
+        // 1. 요청자 확인
         UserInfo user = salesUserClient.findBySub(userSub)
                 .orElseThrow(() -> new UserNotFoundException(userSub));
-        validateRole(user, "BRANCH_MANAGER", "발주 요청 제출은 BRANCH_MANAGER만 가능합니다.");
 
-        // 2. DRAFT 조회 및 상태 확인
+        // 2. 대상 조회.
         SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                 .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
-        if (order.getStatus() != Status.DRAFT) {
-            throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 제출할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
+
+        // 3. Tenancy 위반은 404로 은닉(에러표준 §4) — 권한(403)·상태(422) 오류보다 먼저 검사한다.
+        //    지점 사용자가 타 지점 발주에 접근하면, 그 발주의 존재·상태를 노출하지 않도록 "없음"과 동일하게 응답한다.
+        //    (HQ 등 비-지점 사용자는 tenancy 대상이 아니므로 건너뛰고 아래 역할 게이트에서 403으로 거른다.)
+        if (BRANCH_ROLES.contains(user.role())
+                && !order.getFromWarehouseCode().equals(user.tenancyId())) {
+            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
         }
 
-        // 2-1. 창고 소속 검증 — 제출 매니저의 tenancyId(=창고코드)가 DRAFT의 출고 창고와 일치해야 함 (타 지점 DRAFT 제출 차단)
-        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 제출할 수 있습니다.");
+        // 4. 제출 권한 — BRANCH_MANAGER만 가능. (자기 지점 발주에 한해 403이 노출된다)
+        validateRole(user, "BRANCH_MANAGER", "발주 요청 제출은 BRANCH_MANAGER만 가능합니다.");
+
+        // 5. 상태 확인 — DRAFT만 제출 가능.
+        if (order.getStatus() != Status.DRAFT) {
+            throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 제출할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
         }
 
         // 3. 라인 검증 — 1개 이상, 50개 이하, SKU 중복 없음
@@ -407,7 +421,27 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
     @Override
     @Transactional
-    public SalesOrderResponse approveSalesOrder(String userSub, String soNumber, SalesOrderApproveRequest request) {
+    public SalesOrderResponse approveSalesOrder(String userSub, String soNumber,
+                                                SalesOrderApproveRequest request, String idempotencyKey) {
+        // 0. 멱등성(§11) — 위험 명령(출고). 키 누락=428, 완료 재요청=원응답 replay, in-flight=409, payload 불일치=422.
+        //    fingerprint에 userSub를 묶어 다른 사용자가 같은 키로 남의 응답을 replay하지 못하게 한다.
+        String fp = idempotencyService.fingerprint(
+                userSub, "PATCH", "/api/sales-orders/" + soNumber + "/approve", request);
+        Optional<SalesOrderResponse> replay =
+                idempotencyService.beginOrReplay(idempotencyKey, fp, SalesOrderResponse.class);
+        if (replay.isPresent()) {
+            return replay.get();
+        }
+        try {
+            return doApprove(userSub, soNumber, request, idempotencyKey);
+        } catch (RuntimeException e) {
+            idempotencyService.abort(idempotencyKey);   // 실패 → IN_PROGRESS 제거(재시도 깨끗)
+            throw e;
+        }
+    }
+
+    private SalesOrderResponse doApprove(String userSub, String soNumber,
+                                         SalesOrderApproveRequest request, String idempotencyKey) {
         // 1. 요청자 — 본사 ADMIN·HQ_MANAGER만 승인 가능. (HQ_STAFF·지점 불가)
         UserInfo user = salesUserClient.findBySub(userSub)
                 .orElseThrow(() -> new UserNotFoundException(userSub));
@@ -453,12 +487,33 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         order.approve(toWarehouse.code(), toWarehouse.name(),
                 user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
 
-        return SalesOrderResponse.from(order);
+        // 7. 멱등 레코드 COMPLETED + 응답 저장(같은 트랜잭션 → 상태 전이와 원자적 커밋).
+        SalesOrderResponse response = SalesOrderResponse.from(order);
+        idempotencyService.complete(idempotencyKey, 200, response);
+        return response;
     }
 
     @Override
     @Transactional
-    public SalesOrderResponse deliverSalesOrder(String userSub, String soNumber) {
+    public SalesOrderResponse deliverSalesOrder(String userSub, String soNumber, String idempotencyKey) {
+        // 0. 멱등성(§11) — 위험 명령(입고). body 없는 명령이라 fingerprint는 caller+method+path.
+        //    userSub를 묶어 cross-principal replay를 차단한다.
+        String fp = idempotencyService.fingerprint(
+                userSub, "PATCH", "/api/sales-orders/" + soNumber + "/deliver", null);
+        Optional<SalesOrderResponse> replay =
+                idempotencyService.beginOrReplay(idempotencyKey, fp, SalesOrderResponse.class);
+        if (replay.isPresent()) {
+            return replay.get();
+        }
+        try {
+            return doDeliver(userSub, soNumber, idempotencyKey);
+        } catch (RuntimeException e) {
+            idempotencyService.abort(idempotencyKey);
+            throw e;
+        }
+    }
+
+    private SalesOrderResponse doDeliver(String userSub, String soNumber, String idempotencyKey) {
         // 1. 요청자 — 지점 사용자(BRANCH_*)만 입고 등록 가능.
         UserInfo user = requireBranchUser(userSub, "입고 등록은 지점 사용자만 가능합니다.");
 
@@ -467,8 +522,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
 
         // 3. 본인 소속 창고(=요청 지점)의 발주만 입고 등록 가능 — 타 지점 발주 입고 차단.
+        // Tenancy 위반은 404로 은닉(에러표준 §4).
         if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 입고 등록할 수 있습니다.");
+            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
         }
 
         // 4. 라인 sku별 수량 집계 (전량 도착 가정 — 주문 수량 그대로 입고).
@@ -490,7 +546,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 6. 입고 성공 → SHIPPED → DELIVERED 전이 + 전 라인 완전 충족 + received* 스냅샷. (상태 검증은 엔티티가 수행)
         order.deliver(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
 
-        return SalesOrderResponse.from(order);
+        // 7. 멱등 레코드 COMPLETED + 응답 저장(같은 트랜잭션 → 상태 전이와 원자적 커밋).
+        SalesOrderResponse response = SalesOrderResponse.from(order);
+        idempotencyService.complete(idempotencyKey, 200, response);
+        return response;
     }
 
     @Override
@@ -533,8 +592,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
 
         // 3. 본인 소속 창고의 발주만 — 타 지점 발주 삭제 차단.
+        // Tenancy 위반은 404로 은닉(에러표준 §4).
         if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 삭제할 수 있습니다.");
+            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
         }
 
         // 4. DRAFT만 삭제 가능 — 제출 이후 단계는 이력이므로 삭제 금지.
@@ -550,21 +610,25 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     @Transactional
     public SalesOrderResponse cancelSalesOrder(String userSub, String soNumber) {
-        // 1. 요청자 — BRANCH_MANAGER만 취소 가능.
+        // 1. 요청자 조회.
         UserInfo user = salesUserClient.findBySub(userSub)
                 .orElseThrow(() -> new UserNotFoundException(userSub));
-        validateRole(user, "BRANCH_MANAGER", "발주 요청 취소는 BRANCH_MANAGER만 가능합니다.");
 
         // 2. 대상 조회.
         SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                 .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
 
-        // 3. 본인 소속 창고의 발주만 — 타 지점 발주 취소 차단.
-        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 취소할 수 있습니다.");
+        // 3. Tenancy 위반은 404로 은닉(에러표준 §4) — 권한(403)보다 먼저 검사해 타 지점 발주 존재를 노출하지 않는다.
+        //    (HQ 등 비-지점 사용자는 tenancy 대상이 아니므로 건너뛰고 아래 역할 게이트에서 403으로 거른다.)
+        if (BRANCH_ROLES.contains(user.role())
+                && !order.getFromWarehouseCode().equals(user.tenancyId())) {
+            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
         }
 
-        // 4. REQUESTED → CANCELED 전이 + canceled* 스냅샷. (상태 검증은 엔티티가 수행)
+        // 4. 취소 권한 — BRANCH_MANAGER만 가능. (자기 지점 발주에 한해 403이 노출된다)
+        validateRole(user, "BRANCH_MANAGER", "발주 요청 취소는 BRANCH_MANAGER만 가능합니다.");
+
+        // 5. REQUESTED → CANCELED 전이 + canceled* 스냅샷. (상태 검증은 엔티티가 수행)
         order.cancel(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
 
         return SalesOrderResponse.from(order);

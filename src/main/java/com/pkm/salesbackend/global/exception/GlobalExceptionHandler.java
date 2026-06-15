@@ -9,6 +9,9 @@ import com.pkm.salesbackend.domain.so.exception.OutboundItemNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.SalesOrderNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.UserNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.WarehouseNotFoundException;
+import com.pkm.salesbackend.global.idempotency.ConcurrentRequestException;
+import com.pkm.salesbackend.global.idempotency.IdempotencyKeyMismatchException;
+import com.pkm.salesbackend.global.idempotency.IdempotencyKeyRequiredException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -136,6 +139,31 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     public ProblemDetail handleOptimisticLock(OptimisticLockingFailureException e) {
         return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
                 "다른 사용자가 먼저 처리했습니다. 최신 상태를 다시 불러온 뒤 시도해 주세요."), "SO_CONFLICT");
+    }
+
+    // 428 — 위험 명령(approve/deliver)에 Idempotency-Key 헤더 누락 (멱등성 §11).
+    @ExceptionHandler(IdempotencyKeyRequiredException.class)
+    public ProblemDetail handleIdempotencyKeyRequired(IdempotencyKeyRequiredException e) {
+        return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.PRECONDITION_REQUIRED, e.getMessage()),
+                "COMMON_IDEMPOTENCY_KEY_REQUIRED");
+    }
+
+    // 422 — 같은 Idempotency-Key, 다른 payload(키 재사용).
+    @ExceptionHandler(IdempotencyKeyMismatchException.class)
+    public ProblemDetail handleIdempotencyKeyMismatch(IdempotencyKeyMismatchException e) {
+        return decorate(ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage()),
+                "COMMON_IDEMPOTENCY_KEY_MISMATCH");
+    }
+
+    // 409 — 같은 Idempotency-Key 요청이 처리 중(in-flight). Retry-After로 재시도를 유도한다(§11.4).
+    @ExceptionHandler(ConcurrentRequestException.class)
+    public org.springframework.http.ResponseEntity<ProblemDetail> handleConcurrentRequest(ConcurrentRequestException e) {
+        ProblemDetail problem = decorate(
+                ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage()),
+                "COMMON_CONCURRENT_REQUEST");
+        return org.springframework.http.ResponseEntity.status(HttpStatus.CONFLICT)
+                .header(HttpHeaders.RETRY_AFTER, "1")
+                .body(problem);
     }
 
     @ExceptionHandler(Exception.class)

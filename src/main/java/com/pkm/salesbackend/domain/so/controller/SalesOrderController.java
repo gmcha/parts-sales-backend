@@ -184,11 +184,13 @@ public class SalesOrderController {
     public ResponseEntity<SalesOrderResponse> approveSalesOrder(
             @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
             @RequestHeader("X-User-Sub") String userSub,
+            @Parameter(description = "재시도 멱등키(작업 1건당 UUIDv4, 재시도 시 동일 키 재사용). 위험 명령이라 필수.", required = true)
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
             @PathVariable String soNumber,
             @RequestBody @Valid SalesOrderApproveRequest request) {
 
-        return ResponseEntity.ok(salesOrderService.approveSalesOrder(userSub, soNumber, request));
+        return ResponseEntity.ok(salesOrderService.approveSalesOrder(userSub, soNumber, request, idempotencyKey));
     }
 
     @Operation(
@@ -215,10 +217,12 @@ public class SalesOrderController {
     public ResponseEntity<SalesOrderResponse> deliverSalesOrder(
             @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
             @RequestHeader("X-User-Sub") String userSub,
+            @Parameter(description = "재시도 멱등키(작업 1건당 UUIDv4, 재시도 시 동일 키 재사용). 위험 명령이라 필수.", required = true)
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
             @PathVariable String soNumber) {
 
-        return ResponseEntity.ok(salesOrderService.deliverSalesOrder(userSub, soNumber));
+        return ResponseEntity.ok(salesOrderService.deliverSalesOrder(userSub, soNumber, idempotencyKey));
     }
 
     @Operation(

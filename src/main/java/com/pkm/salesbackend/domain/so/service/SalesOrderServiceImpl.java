@@ -19,6 +19,7 @@ import com.pkm.salesbackend.domain.so.repository.SalesOrderLineRepository;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderRepository;
 import com.pkm.salesbackend.global.common.PageResponse;
 import com.pkm.salesbackend.global.config.TimeConfig;
+import com.pkm.salesbackend.global.idempotency.IdempotencyService;
 import com.pkm.salesbackend.domain.so.exception.ForbiddenRoleException;
 import com.pkm.salesbackend.domain.so.exception.InvalidRequestException;
 import com.pkm.salesbackend.domain.so.exception.InvalidSalesOrderException;
@@ -49,6 +50,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -65,6 +67,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private final SalesUserClient salesUserClient;
     private final SalesItemClient salesItemClient;
     private final SalesInventoryClient salesInventoryClient;
+    private final IdempotencyService idempotencyService;
 
     private static final int DEFAULT_RANGE_DAYS = 90;
     private static final long MAX_RANGE_DAYS = 365;
@@ -418,7 +421,26 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
     @Override
     @Transactional
-    public SalesOrderResponse approveSalesOrder(String userSub, String soNumber, SalesOrderApproveRequest request) {
+    public SalesOrderResponse approveSalesOrder(String userSub, String soNumber,
+                                                SalesOrderApproveRequest request, String idempotencyKey) {
+        // 0. 멱등성(§11) — 위험 명령(출고). 키 누락=428, 완료 재요청=원응답 replay, in-flight=409, payload 불일치=422.
+        String fp = idempotencyService.fingerprint(
+                "PATCH", "/api/sales-orders/" + soNumber + "/approve", request);
+        Optional<SalesOrderResponse> replay =
+                idempotencyService.beginOrReplay(idempotencyKey, fp, SalesOrderResponse.class);
+        if (replay.isPresent()) {
+            return replay.get();
+        }
+        try {
+            return doApprove(userSub, soNumber, request, idempotencyKey);
+        } catch (RuntimeException e) {
+            idempotencyService.abort(idempotencyKey);   // 실패 → IN_PROGRESS 제거(재시도 깨끗)
+            throw e;
+        }
+    }
+
+    private SalesOrderResponse doApprove(String userSub, String soNumber,
+                                         SalesOrderApproveRequest request, String idempotencyKey) {
         // 1. 요청자 — 본사 ADMIN·HQ_MANAGER만 승인 가능. (HQ_STAFF·지점 불가)
         UserInfo user = salesUserClient.findBySub(userSub)
                 .orElseThrow(() -> new UserNotFoundException(userSub));
@@ -464,12 +486,32 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         order.approve(toWarehouse.code(), toWarehouse.name(),
                 user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
 
-        return SalesOrderResponse.from(order);
+        // 7. 멱등 레코드 COMPLETED + 응답 저장(같은 트랜잭션 → 상태 전이와 원자적 커밋).
+        SalesOrderResponse response = SalesOrderResponse.from(order);
+        idempotencyService.complete(idempotencyKey, 200, response);
+        return response;
     }
 
     @Override
     @Transactional
-    public SalesOrderResponse deliverSalesOrder(String userSub, String soNumber) {
+    public SalesOrderResponse deliverSalesOrder(String userSub, String soNumber, String idempotencyKey) {
+        // 0. 멱등성(§11) — 위험 명령(입고). body 없는 명령이라 fingerprint는 method+path만.
+        String fp = idempotencyService.fingerprint(
+                "PATCH", "/api/sales-orders/" + soNumber + "/deliver", null);
+        Optional<SalesOrderResponse> replay =
+                idempotencyService.beginOrReplay(idempotencyKey, fp, SalesOrderResponse.class);
+        if (replay.isPresent()) {
+            return replay.get();
+        }
+        try {
+            return doDeliver(userSub, soNumber, idempotencyKey);
+        } catch (RuntimeException e) {
+            idempotencyService.abort(idempotencyKey);
+            throw e;
+        }
+    }
+
+    private SalesOrderResponse doDeliver(String userSub, String soNumber, String idempotencyKey) {
         // 1. 요청자 — 지점 사용자(BRANCH_*)만 입고 등록 가능.
         UserInfo user = requireBranchUser(userSub, "입고 등록은 지점 사용자만 가능합니다.");
 
@@ -502,7 +544,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 6. 입고 성공 → SHIPPED → DELIVERED 전이 + 전 라인 완전 충족 + received* 스냅샷. (상태 검증은 엔티티가 수행)
         order.deliver(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
 
-        return SalesOrderResponse.from(order);
+        // 7. 멱등 레코드 COMPLETED + 응답 저장(같은 트랜잭션 → 상태 전이와 원자적 커밋).
+        SalesOrderResponse response = SalesOrderResponse.from(order);
+        idempotencyService.complete(idempotencyKey, 200, response);
+        return response;
     }
 
     @Override

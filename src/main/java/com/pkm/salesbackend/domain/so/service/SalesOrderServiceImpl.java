@@ -202,7 +202,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             // 구현체가 부분 맵을 줘도 NPE 없도록 요청한 모든 sku를 0(DEFAULT)으로 정규화.
             Map<String, StockInfo> normalized = new HashMap<>();
             for (String sku : skus) {
-                normalized.put(sku, fetched.getOrDefault(sku, new StockInfo(sku, 0, 0)));
+                normalized.put(sku, fetched.getOrDefault(sku, StockInfo.empty(sku)));
             }
             stockBySku = normalized;
         }

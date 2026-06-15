@@ -4,6 +4,7 @@ import com.pkm.salesbackend.domain.so.service.SalesInventoryClient;
 import com.pkm.salesbackend.infrastructure.inventory.dto.InboundCommand;
 import com.pkm.salesbackend.infrastructure.inventory.dto.OutboundCommand;
 import com.pkm.salesbackend.infrastructure.inventory.dto.StockInfo;
+import com.pkm.salesbackend.infrastructure.inventory.dto.StockStatus;
 import com.pkm.salesbackend.infrastructure.inventory.dto.WarehouseInfo;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
@@ -94,7 +95,16 @@ public class MockSalesInventoryClient implements SalesInventoryClient {
 
     private static void put(Map<String, StockInfo> m, String warehouseCode, String sku,
                             int currentStock, int safetyStock) {
-        m.put(warehouseCode + "|" + sku, new StockInfo(sku, currentStock, safetyStock));
+        m.put(warehouseCode + "|" + sku, stockInfo(sku, currentStock, safetyStock));
+    }
+
+    // data.sql 초기 시드는 reserved=0 (available = current). 가용·상태는 Inventory의
+    // generated column 규칙(가용 < 안전재고 → SHORTAGE)을 그대로 계산해 채운다.
+    private static StockInfo stockInfo(String sku, int currentStock, int safetyStock) {
+        int reserved = 0;
+        int availableStock = currentStock - reserved;
+        StockStatus status = availableStock < safetyStock ? StockStatus.SHORTAGE : StockStatus.NORMAL;
+        return new StockInfo(sku, currentStock, availableStock, safetyStock, status);
     }
 
     @Override
@@ -143,7 +153,7 @@ public class MockSalesInventoryClient implements SalesInventoryClient {
             Objects.requireNonNull(sku, "skus must not contain null");
             if (result.containsKey(sku)) continue;
             StockInfo stock = FAKE_STOCKS.get(warehouseCode + "|" + sku);
-            result.put(sku, stock != null ? stock : new StockInfo(sku, 0, 0));
+            result.put(sku, stock != null ? stock : StockInfo.empty(sku));
         }
         return result;
     }

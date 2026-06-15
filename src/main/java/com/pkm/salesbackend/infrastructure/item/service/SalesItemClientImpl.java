@@ -3,20 +3,17 @@ package com.pkm.salesbackend.infrastructure.item.service;
 import com.pkm.salesbackend.domain.so.service.SalesItemClient;
 import com.pkm.salesbackend.global.exception.ExternalServiceException;
 import com.pkm.salesbackend.infrastructure.item.client.ItemApiClient;
-import com.pkm.salesbackend.infrastructure.item.dto.ItemApiResponse;
 import com.pkm.salesbackend.infrastructure.item.dto.ItemBatchRequest;
 import com.pkm.salesbackend.infrastructure.item.dto.ItemBatchResponse;
 import com.pkm.salesbackend.infrastructure.item.dto.ItemInfo;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClientException;
 
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
@@ -25,7 +22,6 @@ import java.util.stream.Collectors;
  *
  * <p>예외 매핑(기존 Mock 시맨틱 유지 — 서비스 레이어 로직 무변경):
  * <ul>
- *   <li>단건 404 → {@code Optional.empty()} (서비스가 {@code ItemNotFoundException}으로 판단)</li>
  *   <li>다건 → 존재하는 것만 맵에 담는다(없는 sku는 예외 없이 누락 — 서비스가 containsKey로 처리)</li>
  *   <li>5xx·타임아웃·연결 실패 → {@link ExternalServiceException}(핸들러가 503)</li>
  * </ul>
@@ -36,18 +32,6 @@ import java.util.stream.Collectors;
 public class SalesItemClientImpl implements SalesItemClient {
 
     private final ItemApiClient itemApiClient;
-
-    @Override
-    public Optional<ItemInfo> findBySku(String sku) {
-        try {
-            ItemApiResponse r = itemApiClient.getItem(sku);
-            return r == null ? Optional.empty() : Optional.of(toInfo(r));   // null 바디 → "없음" 취급(NPE 방지)
-        } catch (HttpClientErrorException.NotFound e) {
-            return Optional.empty();                       // 404 → 도메인 의미 "없음"
-        } catch (RestClientException e) {
-            throw new ExternalServiceException("Item 서비스 호출 실패: sku=" + sku, e);
-        }
-    }
 
     @Override
     public Map<String, ItemInfo> findBySkus(Collection<String> skus) {
@@ -66,10 +50,6 @@ public class SalesItemClientImpl implements SalesItemClient {
         } catch (RestClientException e) {
             throw new ExternalServiceException("Item 서비스 배치 조회 실패: skus=" + skus, e);
         }
-    }
-
-    private static ItemInfo toInfo(ItemApiResponse r) {
-        return new ItemInfo(r.sku(), r.name(), r.unitPrice(), r.unit(), r.active());
     }
 
     private static ItemInfo toInfo(ItemBatchResponse.Item i) {

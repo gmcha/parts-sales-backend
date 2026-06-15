@@ -58,9 +58,13 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
             MethodArgumentNotValidException ex, HttpHeaders headers,
             HttpStatusCode status, WebRequest request) {
 
+        // getAllErrors(): 필드 제약(FieldError) + 클래스레벨/글로벌 제약(ObjectError) 모두 포함.
+        // 필드 제약은 "필드명: 메시지", 클래스레벨은 내부 바인딩명(objectName) 노출 없이 메시지만 싣는다(에러표준 §6.2).
+        // → 클래스레벨 제약 메시지는 어떤 필드가 연관됐는지 self-describing하게 작성할 것.
         String detail = ex.getBindingResult().getAllErrors().stream()
-                .map(e -> (e instanceof FieldError fe ? fe.getField() : e.getObjectName())
-                        + ": " + e.getDefaultMessage())
+                .map(e -> e instanceof FieldError fe
+                        ? fe.getField() + ": " + e.getDefaultMessage()
+                        : e.getDefaultMessage())
                 .collect(Collectors.joining(", "));
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);

@@ -177,8 +177,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
         if (BRANCH_ROLES.contains(user.role())) {
             // 지점은 타 지점 발주를 soNumber만 바꿔 들여다보지 못하도록 자기 창고로 한정.
+            // Tenancy 위반은 403이 아니라 404로 은닉한다(리소스 존재 사실 노출 방지 — 에러표준 §4).
+            // 메시지도 일반 not-found와 동일하게 맞춰 "존재하지만 권한 없음"과 "없음"을 구분 불가능하게 한다.
             if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-                throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 조회할 수 있습니다.");
+                throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
             }
         } else if (!HQ_ROLES.contains(user.role())) {
             throw new ForbiddenRoleException("발주 요청 상세 조회 권한이 없습니다.");
@@ -284,8 +286,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         if (order.getStatus() != Status.DRAFT) {
             throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 수정할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
         }
+        // Tenancy 위반은 404로 은닉(에러표준 §4) — 타 지점 DRAFT 존재 사실을 노출하지 않는다.
         if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 수정할 수 있습니다.");
+            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
         }
 
         List<SalesOrderLineRequest> reqLines = request.lines() != null ? request.lines() : List.of();
@@ -372,8 +375,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         }
 
         // 2-1. 창고 소속 검증 — 제출 매니저의 tenancyId(=창고코드)가 DRAFT의 출고 창고와 일치해야 함 (타 지점 DRAFT 제출 차단)
+        // Tenancy 위반은 404로 은닉(에러표준 §4).
         if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 제출할 수 있습니다.");
+            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
         }
 
         // 3. 라인 검증 — 1개 이상, 50개 이하, SKU 중복 없음
@@ -467,8 +471,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
 
         // 3. 본인 소속 창고(=요청 지점)의 발주만 입고 등록 가능 — 타 지점 발주 입고 차단.
+        // Tenancy 위반은 404로 은닉(에러표준 §4).
         if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 입고 등록할 수 있습니다.");
+            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
         }
 
         // 4. 라인 sku별 수량 집계 (전량 도착 가정 — 주문 수량 그대로 입고).
@@ -533,8 +538,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
 
         // 3. 본인 소속 창고의 발주만 — 타 지점 발주 삭제 차단.
+        // Tenancy 위반은 404로 은닉(에러표준 §4).
         if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 삭제할 수 있습니다.");
+            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
         }
 
         // 4. DRAFT만 삭제 가능 — 제출 이후 단계는 이력이므로 삭제 금지.
@@ -560,8 +566,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
 
         // 3. 본인 소속 창고의 발주만 — 타 지점 발주 취소 차단.
+        // Tenancy 위반은 404로 은닉(에러표준 §4).
         if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new ForbiddenRoleException("본인 소속 창고의 발주 요청만 취소할 수 있습니다.");
+            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
         }
 
         // 4. REQUESTED → CANCELED 전이 + canceled* 스냅샷. (상태 검증은 엔티티가 수행)

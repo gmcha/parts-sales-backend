@@ -40,7 +40,8 @@ public class SalesItemClientImpl implements SalesItemClient {
     @Override
     public Optional<ItemInfo> findBySku(String sku) {
         try {
-            return Optional.of(toInfo(itemApiClient.getItem(sku)));
+            ItemApiResponse r = itemApiClient.getItem(sku);
+            return r == null ? Optional.empty() : Optional.of(toInfo(r));   // null 바디 → "없음" 취급(NPE 방지)
         } catch (HttpClientErrorException.NotFound e) {
             return Optional.empty();                       // 404 → 도메인 의미 "없음"
         } catch (RestClientException e) {
@@ -56,7 +57,9 @@ public class SalesItemClientImpl implements SalesItemClient {
         try {
             ItemBatchResponse resp = itemApiClient.getItemsBatch(
                     new ItemBatchRequest(skus.stream().distinct().toList()));
-            List<ItemBatchResponse.Item> items = resp.items() != null ? resp.items() : List.of();
+            // 응답 바디 또는 items가 null이어도 NPE 없이 빈 결과로 처리.
+            List<ItemBatchResponse.Item> items =
+                    (resp != null && resp.items() != null) ? resp.items() : List.of();
             // 존재하는 것만 매핑 — 없는 sku는 누락(Mock과 동일 시맨틱). sku 중복 시 먼저 것 유지.
             return items.stream().collect(Collectors.toMap(
                     ItemBatchResponse.Item::sku, SalesItemClientImpl::toInfo, (a, b) -> a));

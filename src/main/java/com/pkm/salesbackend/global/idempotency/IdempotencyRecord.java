@@ -48,7 +48,8 @@ public class IdempotencyRecord {
     @Column(name = "response_status")
     private Integer responseStatus;
 
-    @Column(name = "response_body", length = 4000)
+    // 무제한 text — 컨벤션 §11.2의 JSONB와 동형(응답 본문 길이에 cap을 두지 않아 complete()가 길이로 실패하지 않게).
+    @Column(name = "response_body", columnDefinition = "text")
     private String responseBody;
 
     @Column(name = "created_at", nullable = false, updatable = false)

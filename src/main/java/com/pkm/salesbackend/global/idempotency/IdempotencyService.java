@@ -3,6 +3,8 @@ package com.pkm.salesbackend.global.idempotency;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
@@ -46,9 +48,14 @@ public class IdempotencyService {
     private final JsonMapper jsonMapper;
     private final Clock clock;
 
-    /** method+path+body(JSON) → SHA-256 hex. body가 null이면(본문 없는 명령) 빈 문자열로 처리. */
-    public String fingerprint(String method, String path, Object body) {
-        String raw = method + " " + path + "\n" + (body == null ? "" : jsonMapper.writeValueAsString(body));
+    /**
+     * caller+method+path+body(JSON) → SHA-256 hex. body가 null이면(본문 없는 명령) 빈 문자열로 처리.
+     * <p>호출자 식별자(caller)를 포함해, 다른 principal이 같은 키를 제시해도 fingerprint가 달라져
+     * 남의 완료 응답을 replay로 가로채지 못하게 한다(cross-principal replay 차단 — 불일치 시 422).
+     */
+    public String fingerprint(String caller, String method, String path, Object body) {
+        String raw = caller + "\n" + method + " " + path + "\n"
+                + (body == null ? "" : jsonMapper.writeValueAsString(body));
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(digest);
@@ -97,7 +104,12 @@ public class IdempotencyService {
         throw new ConcurrentRequestException("같은 요청이 처리 중입니다. 잠시 후 다시 시도해 주세요.");
     }
 
-    /** 업무 성공 시 — 호출자(업무) 트랜잭션 안에서 COMPLETED + 원응답을 저장한다(상태 전이와 원자적 커밋). */
+    /**
+     * 업무 성공 시 — 호출자(업무) 트랜잭션 안에서 COMPLETED + 원응답을 저장한다(상태 전이와 원자적 커밋).
+     * <p>{@code MANDATORY} — 반드시 호출자 트랜잭션 안에서 실행돼야 한다. 트랜잭션 없이 호출되면
+     * 즉시 예외로 막아(더티 체킹이 묻혀 레코드가 IN_PROGRESS로 남아 영구 409가 되는 것을 방지) 빠르게 실패한다.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
     public void complete(String key, int responseStatus, Object responseBody) {
         IdempotencyRecord record = repository.findByIdempotencyKey(key)
                 .orElseThrow(() -> new IllegalStateException("멱등 레코드를 찾을 수 없습니다: " + key));

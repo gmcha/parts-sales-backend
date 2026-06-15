@@ -33,9 +33,12 @@ public class IdempotencyStore {
         repository.saveAndFlush(IdempotencyRecord.inProgress(key, fingerprint, now));
     }
 
-    /** IN_PROGRESS 흔적 제거(업무 실패 시). 업무 tx 롤백과 무관하게 독립 commit되도록 새 트랜잭션으로 수행. */
+    /**
+     * IN_PROGRESS 흔적만 제거(업무 실패 시). 업무 tx 롤백과 무관하게 독립 commit되도록 새 트랜잭션으로 수행.
+     * 상태를 IN_PROGRESS로 한정해 COMPLETED(replay 가능) 행은 절대 건드리지 않는다.
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void delete(String key) {
-        repository.deleteByIdempotencyKey(key);
+        repository.deleteByIdempotencyKeyAndStatus(key, IdempotencyStatus.IN_PROGRESS);
     }
 }

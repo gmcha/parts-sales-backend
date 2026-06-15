@@ -424,8 +424,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     public SalesOrderResponse approveSalesOrder(String userSub, String soNumber,
                                                 SalesOrderApproveRequest request, String idempotencyKey) {
         // 0. 멱등성(§11) — 위험 명령(출고). 키 누락=428, 완료 재요청=원응답 replay, in-flight=409, payload 불일치=422.
+        //    fingerprint에 userSub를 묶어 다른 사용자가 같은 키로 남의 응답을 replay하지 못하게 한다.
         String fp = idempotencyService.fingerprint(
-                "PATCH", "/api/sales-orders/" + soNumber + "/approve", request);
+                userSub, "PATCH", "/api/sales-orders/" + soNumber + "/approve", request);
         Optional<SalesOrderResponse> replay =
                 idempotencyService.beginOrReplay(idempotencyKey, fp, SalesOrderResponse.class);
         if (replay.isPresent()) {
@@ -495,9 +496,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     @Transactional
     public SalesOrderResponse deliverSalesOrder(String userSub, String soNumber, String idempotencyKey) {
-        // 0. 멱등성(§11) — 위험 명령(입고). body 없는 명령이라 fingerprint는 method+path만.
+        // 0. 멱등성(§11) — 위험 명령(입고). body 없는 명령이라 fingerprint는 caller+method+path.
+        //    userSub를 묶어 cross-principal replay를 차단한다.
         String fp = idempotencyService.fingerprint(
-                "PATCH", "/api/sales-orders/" + soNumber + "/deliver", null);
+                userSub, "PATCH", "/api/sales-orders/" + soNumber + "/deliver", null);
         Optional<SalesOrderResponse> replay =
                 idempotencyService.beginOrReplay(idempotencyKey, fp, SalesOrderResponse.class);
         if (replay.isPresent()) {

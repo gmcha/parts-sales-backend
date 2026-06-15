@@ -17,7 +17,7 @@ public class MockSalesItemClient implements SalesItemClient {
 
     private static final Map<String, ItemInfo> FAKE_ITEMS = Map.ofEntries(
             // 엔진/오일
-            Map.entry("ENG-OIL-5W30-1L",   new ItemInfo("ENG-OIL-5W30-1L",   "엔진오일 5W-30 1L",       8500,  "EA",  true)),
+            Map.entry("ENG-OIL-5W30-1L",   new ItemInfo("ENG-OIL-5W30-1L",   "엔진오일 5W-30 1L",       9500,  "EA",  true)),
             Map.entry("ENG-OIL-5W30-4L",   new ItemInfo("ENG-OIL-5W30-4L",   "엔진오일 5W-30 4L",      28000,  "EA",  true)),
             Map.entry("ENG-OIL-0W20-4L",   new ItemInfo("ENG-OIL-0W20-4L",   "엔진오일 0W-20 4L",      35000,  "EA",  true)),
             Map.entry("ENG-OIL-15W40-4L",  new ItemInfo("ENG-OIL-15W40-4L",  "엔진오일 15W-40 4L",     26000,  "EA",  false)),

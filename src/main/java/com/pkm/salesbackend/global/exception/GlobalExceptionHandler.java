@@ -166,6 +166,20 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 .body(problem);
     }
 
+    // 503 — 외부 도메인(Item·User·Inventory) 진짜 불가용(5xx·타임아웃·연결 실패). Retry-After로 재시도 유도.
+    // 다운스트림 4xx는 여기로 오지 않는다(구현체가 도메인 의미로 변환) — 에러표준 §4.
+    @ExceptionHandler(ExternalServiceException.class)
+    public org.springframework.http.ResponseEntity<ProblemDetail> handleExternalService(ExternalServiceException e) {
+        log.error("외부 도메인 호출 실패", e);
+        ProblemDetail problem = decorate(
+                ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
+                        "외부 서비스가 일시적으로 응답하지 않습니다. 잠시 후 다시 시도해 주세요."),
+                "SO_DOWNSTREAM_UNAVAILABLE");
+        return org.springframework.http.ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(HttpHeaders.RETRY_AFTER, "5")
+                .body(problem);
+    }
+
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleUnexpected(Exception e) {
         log.error("처리되지 않은 예외 발생", e);

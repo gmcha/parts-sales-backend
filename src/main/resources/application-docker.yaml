@@ -14,3 +14,8 @@ spring:
   sql:
     init:
       mode: always
+
+# 외부 도메인 — Item 서비스 base URL. ItemApiConfig(@Profile("!mock-item"))가 읽는다.
+# ${ENV:기본값} — 환경변수 ITEM_API_URL이 있으면 그 값, 없으면 뒤의 기본값(compose 네트워크 서비스명).
+item:
+  api-url: ${ITEM_API_URL:http://item-backend:8082}

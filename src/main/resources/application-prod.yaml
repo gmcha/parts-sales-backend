@@ -13,3 +13,7 @@ spring:
   sql:
     init:
       mode: never              # 운영은 시드 안 함(재배포마다 중복 INSERT 방지)
+
+# 외부 도메인 — Item 서비스 base URL. 값은 인프라가 ECS task def(env)로 주입(기본값 없음 = 누락 시 기동 실패).
+item:
+  api-url: ${ITEM_API_URL:http://item-backend:8082}

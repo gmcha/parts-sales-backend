@@ -18,6 +18,7 @@ import com.pkm.salesbackend.domain.so.repository.SalesOrderLineAggregate;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderLineRepository;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderRepository;
 import com.pkm.salesbackend.global.common.PageResponse;
+import com.pkm.salesbackend.global.config.TimeConfig;
 import com.pkm.salesbackend.domain.so.exception.ForbiddenRoleException;
 import com.pkm.salesbackend.domain.so.exception.InvalidRequestException;
 import com.pkm.salesbackend.domain.so.exception.InvalidSalesOrderException;
@@ -43,7 +44,6 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.Year;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -66,7 +66,6 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private final SalesItemClient salesItemClient;
     private final SalesInventoryClient salesInventoryClient;
 
-    private static final ZoneOffset KST = ZoneOffset.ofHours(9);
     private static final int DEFAULT_RANGE_DAYS = 90;
     private static final long MAX_RANGE_DAYS = 365;
 
@@ -115,8 +114,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         if (ChronoUnit.DAYS.between(startDate, endDate) > MAX_RANGE_DAYS) {
             throw new InvalidRequestException("조회 기간은 최대 " + MAX_RANGE_DAYS + "일까지 가능합니다.");
         }
-        OffsetDateTime startInclusive = startDate.atStartOfDay().atOffset(KST);
-        OffsetDateTime endExclusive = endDate.plusDays(1).atStartOfDay().atOffset(KST);
+        // 시각의 단일 소스(TimeConfig.KST = Asia/Seoul) 재사용 — 고정 offset이 아니라 zone 규칙으로 변환.
+        OffsetDateTime startInclusive = startDate.atStartOfDay(TimeConfig.KST).toOffsetDateTime();
+        OffsetDateTime endExclusive = endDate.plusDays(1).atStartOfDay(TimeConfig.KST).toOffsetDateTime();
 
         // 3. 검색 조건 정리 + 페이징 조회
         // 정렬은 서버 고정 — 최신순(updatedAt DESC)만 지원. 클라이언트가 보낸 sort는 무시하고

@@ -280,15 +280,16 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 1. 요청자 — 생성과 동일하게 지점 사용자(BRANCH_*)만
         UserInfo user = requireBranchUser(userSub, "임시저장 수정은 지점 사용자만 가능합니다.");
 
-        // 2. 대상 DRAFT 조회 + 상태·소속 검증 (타 지점 DRAFT 수정 차단)
+        // 2. 대상 DRAFT 조회 + 소속·상태 검증 (타 지점 DRAFT 수정 차단)
         SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                 .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
-        if (order.getStatus() != Status.DRAFT) {
-            throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 수정할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
-        }
-        // Tenancy 위반은 404로 은닉(에러표준 §4) — 타 지점 DRAFT 존재 사실을 노출하지 않는다.
+        // Tenancy 위반은 404로 은닉(에러표준 §4) — 상태(422)·권한(403) 오류보다 먼저 검사해
+        // 타 지점 발주의 존재·상태가 새지 않게 한다(예: 422 "현재 상태=REQUESTED"로 존재가 노출되는 것을 차단).
         if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
             throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
+        }
+        if (order.getStatus() != Status.DRAFT) {
+            throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 수정할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
         }
 
         List<SalesOrderLineRequest> reqLines = request.lines() != null ? request.lines() : List.of();
@@ -362,22 +363,28 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     @Transactional
     public SalesOrderResponse submitSalesOrder(String userSub, String soNumber) {
-        // 1. 요청자 확인 — BRANCH_MANAGER만 가능
+        // 1. 요청자 확인
         UserInfo user = salesUserClient.findBySub(userSub)
                 .orElseThrow(() -> new UserNotFoundException(userSub));
-        validateRole(user, "BRANCH_MANAGER", "발주 요청 제출은 BRANCH_MANAGER만 가능합니다.");
 
-        // 2. DRAFT 조회 및 상태 확인
+        // 2. 대상 조회.
         SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                 .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
-        if (order.getStatus() != Status.DRAFT) {
-            throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 제출할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
+
+        // 3. Tenancy 위반은 404로 은닉(에러표준 §4) — 권한(403)·상태(422) 오류보다 먼저 검사한다.
+        //    지점 사용자가 타 지점 발주에 접근하면, 그 발주의 존재·상태를 노출하지 않도록 "없음"과 동일하게 응답한다.
+        //    (HQ 등 비-지점 사용자는 tenancy 대상이 아니므로 건너뛰고 아래 역할 게이트에서 403으로 거른다.)
+        if (BRANCH_ROLES.contains(user.role())
+                && !order.getFromWarehouseCode().equals(user.tenancyId())) {
+            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
         }
 
-        // 2-1. 창고 소속 검증 — 제출 매니저의 tenancyId(=창고코드)가 DRAFT의 출고 창고와 일치해야 함 (타 지점 DRAFT 제출 차단)
-        // Tenancy 위반은 404로 은닉(에러표준 §4).
-        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
+        // 4. 제출 권한 — BRANCH_MANAGER만 가능. (자기 지점 발주에 한해 403이 노출된다)
+        validateRole(user, "BRANCH_MANAGER", "발주 요청 제출은 BRANCH_MANAGER만 가능합니다.");
+
+        // 5. 상태 확인 — DRAFT만 제출 가능.
+        if (order.getStatus() != Status.DRAFT) {
+            throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 제출할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
         }
 
         // 3. 라인 검증 — 1개 이상, 50개 이하, SKU 중복 없음
@@ -556,22 +563,25 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     @Transactional
     public SalesOrderResponse cancelSalesOrder(String userSub, String soNumber) {
-        // 1. 요청자 — BRANCH_MANAGER만 취소 가능.
+        // 1. 요청자 조회.
         UserInfo user = salesUserClient.findBySub(userSub)
                 .orElseThrow(() -> new UserNotFoundException(userSub));
-        validateRole(user, "BRANCH_MANAGER", "발주 요청 취소는 BRANCH_MANAGER만 가능합니다.");
 
         // 2. 대상 조회.
         SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                 .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
 
-        // 3. 본인 소속 창고의 발주만 — 타 지점 발주 취소 차단.
-        // Tenancy 위반은 404로 은닉(에러표준 §4).
-        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+        // 3. Tenancy 위반은 404로 은닉(에러표준 §4) — 권한(403)보다 먼저 검사해 타 지점 발주 존재를 노출하지 않는다.
+        //    (HQ 등 비-지점 사용자는 tenancy 대상이 아니므로 건너뛰고 아래 역할 게이트에서 403으로 거른다.)
+        if (BRANCH_ROLES.contains(user.role())
+                && !order.getFromWarehouseCode().equals(user.tenancyId())) {
             throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
         }
 
-        // 4. REQUESTED → CANCELED 전이 + canceled* 스냅샷. (상태 검증은 엔티티가 수행)
+        // 4. 취소 권한 — BRANCH_MANAGER만 가능. (자기 지점 발주에 한해 403이 노출된다)
+        validateRole(user, "BRANCH_MANAGER", "발주 요청 취소는 BRANCH_MANAGER만 가능합니다.");
+
+        // 5. REQUESTED → CANCELED 전이 + canceled* 스냅샷. (상태 검증은 엔티티가 수행)
         order.cancel(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
 
         return SalesOrderResponse.from(order);

@@ -7,7 +7,6 @@ import org.springframework.stereotype.Component;
 
 import java.util.Collection;
 import java.util.Map;
-import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -67,11 +66,6 @@ public class MockSalesItemClient implements SalesItemClient {
             Map.entry("TIR-225-45-17",     new ItemInfo("TIR-225-45-17",     "타이어 225/45 R17",      135000,  "EA",  true)),
             Map.entry("WSH-FLU-2L",        new ItemInfo("WSH-FLU-2L",        "워셔액 2L",                4500,  "EA",  true))
     );
-
-    @Override
-    public Optional<ItemInfo> findBySku(String sku) {
-        return Optional.ofNullable(FAKE_ITEMS.get(sku));
-    }
 
     @Override
     public Map<String, ItemInfo> findBySkus(Collection<String> skus) {

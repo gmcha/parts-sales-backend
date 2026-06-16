@@ -104,7 +104,7 @@ public class SalesOrderController {
 
     @Operation(
             summary = "발주 요청 임시저장(DRAFT 생성) [지점]",
-            description = "지점 사용자(BRANCH_*)가 발주 요청을 DRAFT로 생성한다. ")
+            description = "지점 사용자(BRANCH_*)가 발주 요청을 DRAFT로 생성한다. 발주 라인은 최대 50개까지 가능하다.")
     @PostMapping("/api/sales-orders")
     public ResponseEntity<SalesOrderResponse> createSalesOrder(
             @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
@@ -121,7 +121,7 @@ public class SalesOrderController {
             summary = "발주 요청 임시저장 수정(DRAFT) [지점]",
             description = "지점 사용자가 본인 소속 창고의 DRAFT 발주 요청을 수정한다. 라인은 요청값으로 전체 교체되며, "
                     + "기존에 있던 SKU는 스냅샷을 재사용하고 새로 추가된 SKU만 부품을 조회해 스냅샷을 채운다. "
-                    + "DRAFT 상태인 발주만 수정할 수 있다.")
+                    + "DRAFT 상태인 발주만 수정할 수 있다. 발주 라인은 최대 50개까지 가능하다.")
     @PutMapping("/api/sales-orders/{soNumber}")
     public ResponseEntity<SalesOrderResponse> updateDraft(
             @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)

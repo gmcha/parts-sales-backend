@@ -2,6 +2,7 @@ package com.pkm.salesbackend.domain.so.controller;
 
 import com.pkm.salesbackend.domain.so.dto.BranchSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.HqSalesOrderKpiResponse;
+import com.pkm.salesbackend.domain.so.dto.OrderItemStockResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderApproveRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
@@ -81,6 +82,23 @@ public class SalesOrderController {
             @RequestHeader("X-User-Sub") String userSub) {
 
         return ResponseEntity.ok(salesOrderService.getCreateForm(userSub));
+    }
+
+    @Operation(
+            summary = "발주 폼 아이템 선택 시 부품·재고 조회 [지점]",
+            description = "발주 등록/수정(DRAFT) 폼에서 아이템 1건을 선택했을 때 호출한다. "
+                    + "선택한 부품 정보(부품명·SKU·단위)는 Item에서, 요청자 소속 창고 기준 재고(현재고·안전재고)는 Inventory에서 조회해 합쳐 반환한다. "
+                    + "warehouseCode는 요청자 소속 창고와 일치해야 하며(불일치 403), 선택한 sku가 Item에 없으면 422.")
+    @GetMapping("/api/sales-orders/form/items/{sku}")
+    public ResponseEntity<OrderItemStockResponse> getFormItemStock(
+            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
+            @RequestHeader("X-User-Sub") String userSub,
+            @Parameter(description = "선택한 부품 SKU (예: ENG-OIL-5W30-1L)", required = true)
+            @PathVariable String sku,
+            @Parameter(description = "요청자 소속 창고 코드. 소속 창고와 일치해야 한다.", required = true)
+            @RequestParam String warehouseCode) {
+
+        return ResponseEntity.ok(salesOrderService.getFormItemStock(userSub, sku, warehouseCode));
     }
 
     @Operation(

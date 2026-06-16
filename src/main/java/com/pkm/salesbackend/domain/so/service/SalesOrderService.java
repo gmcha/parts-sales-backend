@@ -4,6 +4,7 @@ import com.pkm.salesbackend.domain.so.dto.BranchSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.HqSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.OrderItemStockResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderApproveRequest;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderAvailabilityResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
@@ -36,6 +37,15 @@ public interface SalesOrderService {
      * @param includeStock true면 라인별 재고를 Inventory에서 조회해 채우고, false면 Inventory를 호출하지 않고 stock=null로 반환.
      */
     SalesOrderDetailResponse getSalesOrderDetail(String userSub, String soNumber, boolean includeStock);
+
+    /**
+     * 발주 승인용 가용성 점검. 본사 의사결정자(ADMIN·HQ_MANAGER)만 가능.
+     * 선택한 출고 후보 창고(warehouseCode)가 발주 라인별 요청 수량을 가용재고로 충족하는지 sku별로 판정하고,
+     * 발주서 전체 부족(부족 라인 수·총 부족 수량·승인 가능 여부)을 집계한다.
+     * 판정은 현재고가 아니라 가용재고 기준이며, 재고행 없는 sku는 availableStock=0으로 정규화한다.
+     * 창고가 없거나 비활성이면 422(SO_WAREHOUSE_NOT_FOUND).
+     */
+    SalesOrderAvailabilityResponse checkAvailability(String userSub, String soNumber, String warehouseCode);
 
     SalesOrderResponse createSalesOrder(String userSub, SalesOrderCreateRequest request);
 

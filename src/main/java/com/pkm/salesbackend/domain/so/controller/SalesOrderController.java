@@ -4,6 +4,7 @@ import com.pkm.salesbackend.domain.so.dto.BranchSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.HqSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.OrderItemStockResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderApproveRequest;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderAvailabilityResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
@@ -148,6 +149,24 @@ public class SalesOrderController {
             @RequestParam(defaultValue = "true") boolean includeStock) {
 
         return ResponseEntity.ok(salesOrderService.getSalesOrderDetail(userSub, soNumber, includeStock));
+    }
+
+    @Operation(
+            summary = "발주 승인용 가용성 점검 [본사]",
+            description = "본사(ADMIN·HQ_MANAGER)가 발주 승인 전, 선택한 출고 후보 창고(warehouseCode)가 라인별 요청 수량을 "
+                    + "가용재고로 충족하는지 sku별로 판정하고 발주서 전체 부족을 집계한다. "
+                    + "판정 기준은 현재고가 아니라 가용재고(현재고−예약)이며, 재고행 없는 sku는 가용 0으로 정규화한다. "
+                    + "창고가 없거나 비활성이면 422. 조회라 멱등키 불필요.")
+    @GetMapping("/api/sales-orders/{soNumber}/availability")
+    public ResponseEntity<SalesOrderAvailabilityResponse> checkAvailability(
+            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
+            @RequestHeader("X-User-Sub") String userSub,
+            @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
+            @PathVariable String soNumber,
+            @Parameter(description = "점검할 출고 후보 창고 코드 (예: WH-HQ-001)", required = true)
+            @RequestParam String warehouseCode) {
+
+        return ResponseEntity.ok(salesOrderService.checkAvailability(userSub, soNumber, warehouseCode));
     }
 
     @Operation(

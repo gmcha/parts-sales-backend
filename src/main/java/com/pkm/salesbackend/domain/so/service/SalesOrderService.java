@@ -2,6 +2,7 @@ package com.pkm.salesbackend.domain.so.service;
 
 import com.pkm.salesbackend.domain.so.dto.BranchSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.HqSalesOrderKpiResponse;
+import com.pkm.salesbackend.domain.so.dto.OrderItemStockResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderApproveRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
@@ -21,6 +22,14 @@ public interface SalesOrderService {
     PageResponse<SalesOrderResponse> getSalesOrderList(Pageable pageable);
 
     SalesOrderFormResponse getCreateForm(String userSub);
+
+    /**
+     * 발주 등록/수정(DRAFT) 폼에서 아이템 1건 선택 시 호출. 지점(BRANCH_*)만 가능.
+     * 선택한 부품 정보(Item 도메인: 부품명·SKU·단위)와 요청자 소속 창고 기준 재고(Inventory 도메인: 현재고·안전재고)를 합쳐 반환한다.
+     * warehouseCode는 요청자 소속 창고(tenancyId)와 일치해야 하며, 불일치 시 접근이 거부된다(403).
+     * 선택한 sku가 Item에 없으면 422.
+     */
+    OrderItemStockResponse getFormItemStock(String userSub, String sku, String warehouseCode);
 
     /**
      * 발주 요청 상세 조회.

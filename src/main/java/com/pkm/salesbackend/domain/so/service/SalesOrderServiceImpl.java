@@ -5,6 +5,7 @@ import com.pkm.salesbackend.domain.so.entity.SalesOrderLine;
 import com.pkm.salesbackend.domain.so.entity.Status;
 import com.pkm.salesbackend.domain.so.dto.BranchSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.HqSalesOrderKpiResponse;
+import com.pkm.salesbackend.domain.so.dto.OrderItemStockResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderApproveRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
@@ -166,6 +167,29 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         WarehouseInfo warehouse = resolveActiveWarehouse(user.tenancyId());
 
         return new SalesOrderFormResponse(warehouse.code(), warehouse.name());
+    }
+
+    @Override
+    public OrderItemStockResponse getFormItemStock(String userSub, String sku, String warehouseCode) {
+        // 발주 폼 아이템 선택 — 지점 사용자(BRANCH_*)만, 본인 소속 창고 재고만 조회한다.
+        UserInfo user = requireBranchUser(userSub, "발주 아이템 조회는 지점 사용자만 가능합니다.");
+
+        // 본인 소속 창고(tenancyId=창고코드) 외의 재고는 조회 불가. 프론트가 임의 창고를 넘기지 못하게 서버가 강제.
+        if (!user.tenancyId().equals(warehouseCode)) {
+            throw new ForbiddenRoleException("본인 소속 창고의 재고만 조회할 수 있습니다.");
+        }
+
+        // 1. 부품 정보 — 배치 클라이언트를 단건(singleton)으로 재사용. 없으면 422(SO_ITEM_NOT_FOUND).
+        ItemInfo item = salesItemClient.findBySkus(List.of(sku)).get(sku);
+        if (item == null) {
+            throw new ItemNotFoundException(sku);
+        }
+
+        // 2. 소속 창고 재고 — findStocks 계약상 요청한 sku는 항상 채워지지만(없으면 0) 방어적으로 처리.
+        StockInfo stock = salesInventoryClient.findStocks(warehouseCode, List.of(sku))
+                .getOrDefault(sku, StockInfo.empty(sku));
+
+        return OrderItemStockResponse.of(warehouseCode, item, stock);
     }
 
     @Override

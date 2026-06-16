@@ -175,7 +175,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         UserInfo user = requireBranchUser(userSub, "발주 아이템 조회는 지점 사용자만 가능합니다.");
 
         // 본인 소속 창고(tenancyId=창고코드) 외의 재고는 조회 불가. 프론트가 임의 창고를 넘기지 못하게 서버가 강제.
-        if (!user.tenancyId().equals(warehouseCode)) {
+        // 비교 수신자는 항상 non-null인 warehouseCode(필수 @RequestParam) — tenancyId가 null이어도
+        // NPE(500) 대신 불일치 → 403으로 떨어지게 한다(소속 없는 사용자는 어떤 창고도 접근 불가).
+        if (!warehouseCode.equals(user.tenancyId())) {
             throw new ForbiddenRoleException("본인 소속 창고의 재고만 조회할 수 있습니다.");
         }
 

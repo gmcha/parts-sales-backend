@@ -7,6 +7,7 @@ import com.pkm.salesbackend.domain.so.dto.BranchSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.HqSalesOrderKpiResponse;
 import com.pkm.salesbackend.domain.so.dto.OrderItemStockResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderApproveRequest;
+import com.pkm.salesbackend.domain.so.dto.SalesOrderAvailabilityResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
@@ -48,7 +49,9 @@ import java.time.OffsetDateTime;
 import java.time.Year;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -234,6 +237,57 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         }
 
         return SalesOrderDetailResponse.of(order, lines, stockBySku);
+    }
+
+    @Override
+    public SalesOrderAvailabilityResponse checkAvailability(String userSub, String soNumber, String warehouseCode) {
+        // 발주 승인 결정 지원용 점검 — 본사 의사결정자(ADMIN·HQ_MANAGER)만. (승인과 동일 권한)
+        UserInfo user = salesUserClient.findBySub(userSub)
+                .orElseThrow(() -> new UserNotFoundException(userSub));
+        validateRole(user, HQ_DECISION_ROLES, "발주 가용성 점검은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
+
+        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+
+        // 점검 대상 창고 존재·활성 검증 — 없거나 비활성이면 422(SO_WAREHOUSE_NOT_FOUND). 승인 플로우와 동일.
+        WarehouseInfo warehouse = resolveActiveWarehouse(warehouseCode);
+
+        // 라인 sku별 요청 수량 집계 — 라인 순서 보존(LinkedHashMap), 중복 sku는 방어적으로 합산.
+        Map<String, Integer> requestedBySku = new LinkedHashMap<>();
+        order.getLines().stream()
+                .sorted(Comparator.comparing(SalesOrderLine::getLineNo))
+                .forEach(line -> requestedBySku.merge(line.getSku(), line.getQuantity(), Integer::sum));
+
+        // 재고 일괄 조회 — 라인이 없으면 findStocks 계약(skus not empty) 위반이므로 호출하지 않는다.
+        Map<String, StockInfo> stockBySku = requestedBySku.isEmpty()
+                ? Map.of()
+                : salesInventoryClient.findStocks(warehouse.code(), requestedBySku.keySet());
+
+        List<SalesOrderAvailabilityResponse.Line> content = new ArrayList<>();
+        int shortageLineCount = 0;
+        int totalShortageQuantity = 0;
+        for (Map.Entry<String, Integer> entry : requestedBySku.entrySet()) {
+            String sku = entry.getKey();
+            int requested = entry.getValue();
+            // batch-get이 생략한 재고행 없는 sku는 가용 0으로 정규화.
+            int available = stockBySku.getOrDefault(sku, StockInfo.empty(sku)).availableStock();
+            int shortage = Math.max(requested - available, 0);   // 판정 기준은 가용재고(현재고 아님).
+            boolean approvableLine = shortage == 0;
+            if (!approvableLine) {
+                shortageLineCount++;
+                totalShortageQuantity += shortage;
+            }
+            content.add(new SalesOrderAvailabilityResponse.Line(
+                    sku, requested, available,
+                    approvableLine
+                            ? SalesOrderAvailabilityResponse.Availability.APPROVABLE
+                            : SalesOrderAvailabilityResponse.Availability.SHORTAGE,
+                    shortage));
+        }
+
+        SalesOrderAvailabilityResponse.Summary summary = new SalesOrderAvailabilityResponse.Summary(
+                shortageLineCount, totalShortageQuantity, shortageLineCount == 0);
+        return new SalesOrderAvailabilityResponse(warehouse.code(), content, summary);
     }
 
     @Override

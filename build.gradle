@@ -22,6 +22,9 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
 //	implementation 'org.springframework.boot:spring-boot-starter-security'
 	implementation 'org.springframework.boot:spring-boot-starter-webmvc'
+	// 통신 컨벤션 v1.2: RestClient 타임아웃을 HttpClientSettings + ClientHttpRequestFactoryBuilder로 구성.
+	// Boot 4 모듈 분리로 webmvc 스타터엔 미포함이라 명시 추가.
+	implementation 'org.springframework.boot:spring-boot-http-client'
 	compileOnly 'org.projectlombok:lombok'
 	runtimeOnly 'com.h2database:h2'
 	runtimeOnly 'org.postgresql:postgresql'

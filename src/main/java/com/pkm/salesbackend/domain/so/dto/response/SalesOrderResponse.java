@@ -1,4 +1,4 @@
-package com.pkm.salesbackend.domain.so.dto;
+package com.pkm.salesbackend.domain.so.dto.response;
 
 import com.pkm.salesbackend.domain.so.entity.RejectCause;
 import com.pkm.salesbackend.domain.so.entity.Status;

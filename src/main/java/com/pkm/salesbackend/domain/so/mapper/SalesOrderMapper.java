@@ -1,11 +1,11 @@
 package com.pkm.salesbackend.domain.so.mapper;
 
-import com.pkm.salesbackend.domain.so.dto.OrderItemStockResponse;
-import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
-import com.pkm.salesbackend.domain.so.dto.SalesOrderLineRequest;
-import com.pkm.salesbackend.domain.so.dto.SalesOrderLineResponse;
-import com.pkm.salesbackend.domain.so.dto.SalesOrderListResponse;
-import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
+import com.pkm.salesbackend.domain.so.dto.response.OrderItemStockResponse;
+import com.pkm.salesbackend.domain.so.dto.response.SalesOrderDetailResponse;
+import com.pkm.salesbackend.domain.so.dto.request.SalesOrderLineRequest;
+import com.pkm.salesbackend.domain.so.dto.response.SalesOrderLineResponse;
+import com.pkm.salesbackend.domain.so.dto.response.SalesOrderListResponse;
+import com.pkm.salesbackend.domain.so.dto.response.SalesOrderResponse;
 import com.pkm.salesbackend.domain.so.entity.SalesOrder;
 import com.pkm.salesbackend.domain.so.entity.SalesOrderLine;
 import com.pkm.salesbackend.infrastructure.inventory.dto.StockInfo;

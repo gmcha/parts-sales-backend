@@ -1,4 +1,4 @@
-package com.pkm.salesbackend.domain.so.dto;
+package com.pkm.salesbackend.domain.so.dto.response;
 
 /**
  * 지점(Branch) 화면 발주 KPI 3종 — 자기 소속 창고 발주만 집계.

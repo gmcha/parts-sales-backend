@@ -22,6 +22,7 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
@@ -83,6 +84,37 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setProperty("code", "COMMON_INVALID_INPUT");
         problem.setProperty("errors", errors);
         return handleExceptionInternal(ex, problem, headers, HttpStatus.BAD_REQUEST, request);
+    }
+
+    // @RequestParam/@PathVariable 제약 위반(Spring 6.1+ 네이티브 메서드 검증). status는 프레임워크가 정해 넘긴다 —
+    // 파라미터 검증은 400, 반환값 검증은 500. 응답 의미가 달라 status로 갈라 처리한다(§6.2).
+    @Override
+    protected org.springframework.http.ResponseEntity<Object> handleHandlerMethodValidationException(
+            HandlerMethodValidationException ex, HttpHeaders headers,
+            HttpStatusCode status, WebRequest request) {
+
+        // 반환값 검증 실패(5xx)는 서버 결함 — 파라미터/필드명을 노출하지 않고 원인은 로그로만 남긴다(미처리 예외와 동일 정책).
+        if (status.is5xxServerError()) {
+            log.error("메서드 반환값 검증 실패", ex);
+            ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, "서버 내부 오류가 발생했습니다");
+            problem.setProperty("code", "COMMON_INTERNAL_ERROR");
+            return handleExceptionInternal(ex, problem, headers, status, request);
+        }
+
+        // 파라미터 검증 실패(400) — 각 파라미터명을 field로 errors[]에 매핑.
+        List<ValidationError> errors = ex.getParameterValidationResults().stream()
+                .flatMap(result -> result.getResolvableErrors().stream()
+                        .map(err -> new ValidationError(
+                                result.getMethodParameter().getParameterName(), err.getDefaultMessage())))
+                .toList();
+        String detail = errors.stream()
+                .map(e -> (e.field() != null ? e.field() + ": " : "") + e.message())
+                .collect(Collectors.joining(", "));
+
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
+        problem.setProperty("code", "COMMON_INVALID_INPUT");
+        problem.setProperty("errors", errors);
+        return handleExceptionInternal(ex, problem, headers, status, request);
     }
 
     // 400 — 잘못된 요청 파라미터(기간 초과·페이지 크기 등). @Valid 검증과 구분되는 Sales 도메인 입력 오류.

@@ -30,6 +30,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -102,11 +103,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         }
 
         // 파라미터 검증 실패(400) — 각 파라미터명을 field로 errors[]에 매핑.
-        List<ValidationError> errors = ex.getParameterValidationResults().stream()
+        List<ValidationError> errors = new ArrayList<>(ex.getParameterValidationResults().stream()
                 .flatMap(result -> result.getResolvableErrors().stream()
                         .map(err -> new ValidationError(
                                 result.getMethodParameter().getParameterName(), err.getDefaultMessage())))
-                .toList();
+                .toList());
+        // 교차 파라미터 제약(@SupportedValidationTarget(PARAMETERS)) — 특정 필드가 없어 field=null(NON_NULL로 생략).
+        ex.getCrossParameterValidationResults()
+                .forEach(err -> errors.add(new ValidationError(null, err.getDefaultMessage())));
         String detail = errors.stream()
                 .map(e -> (e.field() != null ? e.field() + ": " : "") + e.message())
                 .collect(Collectors.joining(", "));

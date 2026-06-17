@@ -1,4 +1,4 @@
-package com.pkm.salesbackend.domain.so.dto;
+package com.pkm.salesbackend.domain.so.dto.request;
 
 import com.pkm.salesbackend.domain.so.entity.Status;
 import io.swagger.v3.oas.annotations.media.Schema;

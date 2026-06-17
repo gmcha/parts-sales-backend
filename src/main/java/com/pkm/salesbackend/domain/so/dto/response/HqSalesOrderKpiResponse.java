@@ -1,4 +1,4 @@
-package com.pkm.salesbackend.domain.so.dto;
+package com.pkm.salesbackend.domain.so.dto.response;
 
 /**
  * 본사(HQ) 화면 발주 KPI 2종.

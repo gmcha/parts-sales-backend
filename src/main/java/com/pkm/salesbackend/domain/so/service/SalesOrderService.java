@@ -1,17 +1,17 @@
 package com.pkm.salesbackend.domain.so.service;
 
-import com.pkm.salesbackend.domain.so.dto.BranchSalesOrderKpiResponse;
-import com.pkm.salesbackend.domain.so.dto.HqSalesOrderKpiResponse;
-import com.pkm.salesbackend.domain.so.dto.OrderItemStockResponse;
-import com.pkm.salesbackend.domain.so.dto.SalesOrderApproveRequest;
-import com.pkm.salesbackend.domain.so.dto.SalesOrderAvailabilityResponse;
-import com.pkm.salesbackend.domain.so.dto.SalesOrderCreateRequest;
-import com.pkm.salesbackend.domain.so.dto.SalesOrderDetailResponse;
-import com.pkm.salesbackend.domain.so.dto.SalesOrderFormResponse;
-import com.pkm.salesbackend.domain.so.dto.SalesOrderListResponse;
-import com.pkm.salesbackend.domain.so.dto.SalesOrderRejectRequest;
-import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
-import com.pkm.salesbackend.domain.so.dto.SalesOrderSearchCondition;
+import com.pkm.salesbackend.domain.so.dto.response.BranchSalesOrderKpiResponse;
+import com.pkm.salesbackend.domain.so.dto.response.HqSalesOrderKpiResponse;
+import com.pkm.salesbackend.domain.so.dto.response.OrderItemStockResponse;
+import com.pkm.salesbackend.domain.so.dto.request.SalesOrderApproveRequest;
+import com.pkm.salesbackend.domain.so.dto.response.SalesOrderAvailabilityResponse;
+import com.pkm.salesbackend.domain.so.dto.request.SalesOrderCreateRequest;
+import com.pkm.salesbackend.domain.so.dto.response.SalesOrderDetailResponse;
+import com.pkm.salesbackend.domain.so.dto.response.SalesOrderFormResponse;
+import com.pkm.salesbackend.domain.so.dto.response.SalesOrderListResponse;
+import com.pkm.salesbackend.domain.so.dto.request.SalesOrderRejectRequest;
+import com.pkm.salesbackend.domain.so.dto.response.SalesOrderResponse;
+import com.pkm.salesbackend.domain.so.dto.request.SalesOrderSearchCondition;
 import com.pkm.salesbackend.global.common.PageResponse;
 import org.springframework.data.domain.Pageable;
 

@@ -1,4 +1,4 @@
-package com.pkm.salesbackend.domain.so.dto;
+package com.pkm.salesbackend.domain.so.dto.request;
 
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;

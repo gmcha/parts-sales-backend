@@ -8,4 +8,9 @@ public class ExternalServiceException extends RuntimeException {
     public ExternalServiceException(String message, Throwable cause) {
         super(message, cause);
     }
+
+    /** 원인 예외 없이 비정상 응답(예: 2xx인데 바디가 없음 = 계약 위반)을 알릴 때. */
+    public ExternalServiceException(String message) {
+        super(message);
+    }
 }

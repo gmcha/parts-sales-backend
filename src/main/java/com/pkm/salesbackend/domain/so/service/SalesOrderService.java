@@ -17,12 +17,12 @@ import org.springframework.data.domain.Pageable;
 
 public interface SalesOrderService {
     PageResponse<SalesOrderListResponse> getSalesOrders(
-            String userSub, SalesOrderSearchCondition condition, Pageable pageable);
+            SalesOrderSearchCondition condition, Pageable pageable);
 
     /** 테스트/디버그용 — 발주 전체를 원본 SalesOrderResponse로 덤프. */
     PageResponse<SalesOrderResponse> getSalesOrderList(Pageable pageable);
 
-    SalesOrderFormResponse getCreateForm(String userSub);
+    SalesOrderFormResponse getCreateForm();
 
     /**
      * 발주 등록/수정(DRAFT) 폼에서 아이템 1건 선택 시 호출. 지점(BRANCH_*)만 가능.
@@ -30,13 +30,13 @@ public interface SalesOrderService {
      * warehouseCode는 요청자 소속 창고(tenancyId)와 일치해야 하며, 불일치 시 접근이 거부된다(403).
      * 선택한 sku가 Item에 없으면 422.
      */
-    OrderItemStockResponse getFormItemStock(String userSub, String sku, String warehouseCode);
+    OrderItemStockResponse getFormItemStock(String sku, String warehouseCode);
 
     /**
      * 발주 요청 상세 조회.
      * @param includeStock true면 라인별 재고를 Inventory에서 조회해 채우고, false면 Inventory를 호출하지 않고 stock=null로 반환.
      */
-    SalesOrderDetailResponse getSalesOrderDetail(String userSub, String soNumber, boolean includeStock);
+    SalesOrderDetailResponse getSalesOrderDetail(String soNumber, boolean includeStock);
 
     /**
      * 발주 승인용 가용성 점검. 본사 의사결정자(ADMIN·HQ_MANAGER)만 가능.
@@ -45,13 +45,13 @@ public interface SalesOrderService {
      * 판정은 현재고가 아니라 가용재고 기준이며, 재고행 없는 sku는 availableStock=0으로 정규화한다.
      * 창고가 없거나 비활성이면 422(SO_WAREHOUSE_NOT_FOUND).
      */
-    SalesOrderAvailabilityResponse checkAvailability(String userSub, String soNumber, String warehouseCode);
+    SalesOrderAvailabilityResponse checkAvailability(String soNumber, String warehouseCode);
 
-    SalesOrderResponse createSalesOrder(String userSub, SalesOrderCreateRequest request);
+    SalesOrderResponse createSalesOrder(SalesOrderCreateRequest request);
 
-    SalesOrderResponse updateDraft(String userSub, String soNumber, SalesOrderCreateRequest request);
+    SalesOrderResponse updateDraft(String soNumber, SalesOrderCreateRequest request);
 
-    SalesOrderResponse submitSalesOrder(String userSub, String soNumber);
+    SalesOrderResponse submitSalesOrder(String soNumber);
 
     /**
      * 발주 요청 승인(=출고). 본사(ADMIN·HQ_MANAGER)만 가능.
@@ -59,7 +59,7 @@ public interface SalesOrderService {
      * → SalesOrder를 SHIPPED로 전이하고 approved*·shippedAt·toWarehouse 스냅샷을 기록한다.
      * <p>위험 명령(출고)이므로 Idempotency-Key가 필수다(멱등성 §11). 누락 시 428, 완료 재요청은 원응답 replay.
      */
-    SalesOrderResponse approveSalesOrder(String userSub, String soNumber,
+    SalesOrderResponse approveSalesOrder(String soNumber,
                                          SalesOrderApproveRequest request, String idempotencyKey);
 
     /**
@@ -67,35 +67,35 @@ public interface SalesOrderService {
      * 전량 도착 가정 — 각 라인 fulfilledQuantity를 quantity와 동일하게 채우고 received* 스냅샷을 기록한다.
      * <p>위험 명령(입고)이므로 Idempotency-Key가 필수다(멱등성 §11). 누락 시 428, 완료 재요청은 원응답 replay.
      */
-    SalesOrderResponse deliverSalesOrder(String userSub, String soNumber, String idempotencyKey);
+    SalesOrderResponse deliverSalesOrder(String soNumber, String idempotencyKey);
 
     /**
      * 본사(HQ) 화면 발주 KPI 2종 집계. 본사(ADMIN·HQ_*)만 조회 가능.
      * 전 지점 전역 집계 — 활성 발주 수(DRAFT·CANCELED·REJECTED 제외)와 승인 대기 수(REQUESTED).
      */
-    HqSalesOrderKpiResponse getHqKpis(String userSub);
+    HqSalesOrderKpiResponse getHqKpis();
 
     /**
      * 지점(Branch) 화면 발주 KPI 3종 집계. 지점(BRANCH_*)만 조회 가능하며 자기 소속 창고 발주만 집계한다.
      * 전체 발주 수(CANCELED·REJECTED 제외, DRAFT 포함)·승인 대기(REQUESTED)·도착 대기(SHIPPED).
      */
-    BranchSalesOrderKpiResponse getBranchKpis(String userSub);
+    BranchSalesOrderKpiResponse getBranchKpis();
 
     /**
      * DRAFT 발주 요청 삭제. 지점(BRANCH_*)이 본인 소속 창고의 DRAFT를 삭제한다.
      * 연관 SalesOrderLine도 함께 삭제(cascade)된다. DRAFT가 아니면 삭제할 수 없다.
      */
-    void deleteDraft(String userSub, String soNumber);
+    void deleteDraft(String soNumber);
 
     /**
      * 발주 요청 취소(REQUESTED → CANCELED). 지점 매니저(BRANCH_MANAGER)가 본인 소속 창고의 REQUESTED를 취소한다.
      * canceled* 스냅샷을 기록한다.
      */
-    SalesOrderResponse cancelSalesOrder(String userSub, String soNumber);
+    SalesOrderResponse cancelSalesOrder(String soNumber);
 
     /**
      * 발주 요청 거절(REQUESTED → REJECTED). 본사(ADMIN·HQ_MANAGER)가 승인의 반대로 거절한다.
      * rejected* 스냅샷을 기록한다.
      */
-    SalesOrderResponse rejectSalesOrder(String userSub, String soNumber, SalesOrderRejectRequest request);
+    SalesOrderResponse rejectSalesOrder(String soNumber, SalesOrderRejectRequest request);
 }

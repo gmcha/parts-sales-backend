@@ -56,11 +56,9 @@ public class SalesOrderController {
                     + "정렬은 최신순(updatedAt DESC)으로 서버에서 고정되며, 클라이언트의 sort 파라미터는 무시된다.")
     @GetMapping("/api/sales-orders")
     public PageResponse<SalesOrderListResponse> getSalesOrders(
-            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
-            @RequestHeader("X-User-Sub") String userSub,
             @ParameterObject SalesOrderSearchCondition condition,
             @ParameterObject @PageableDefault(size = 20, sort = "updatedAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return salesOrderService.getSalesOrders(userSub, condition, pageable);
+        return salesOrderService.getSalesOrders(condition, pageable);
     }
 
     @Operation(
@@ -72,17 +70,13 @@ public class SalesOrderController {
         return salesOrderLineService.getSalesOrderLineList(pageable);
     }
 
-    // TODO: Security 설정 완료 후 @AuthenticationPrincipal Jwt jwt 로 교체, userSub = jwt.getSubject()
-
     @Operation(
             summary = "새 발주 요청 등록 폼 조회 [지점]",
             description = "발주 등록 폼 진입 시 요청자(지점 사용자)의 소속 창고(코드·이름)를 서버가 결정해 반환한다. ")
     @GetMapping("/api/sales-orders/form")
-    public SalesOrderFormResponse getCreateForm(
-            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
-            @RequestHeader("X-User-Sub") String userSub) {
+    public SalesOrderFormResponse getCreateForm() {
 
-        return salesOrderService.getCreateForm(userSub);
+        return salesOrderService.getCreateForm();
     }
 
     @Operation(
@@ -92,14 +86,12 @@ public class SalesOrderController {
                     + "warehouseCode는 요청자 소속 창고와 일치해야 하며(불일치 403), 선택한 sku가 Item에 없으면 422.")
     @GetMapping("/api/sales-orders/form/items/{sku}")
     public OrderItemStockResponse getFormItemStock(
-            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
-            @RequestHeader("X-User-Sub") String userSub,
             @Parameter(description = "선택한 부품 SKU (예: ENG-OIL-5W30-1L)", required = true)
             @PathVariable String sku,
             @Parameter(description = "요청자 소속 창고 코드. 소속 창고와 일치해야 한다.", required = true)
             @RequestParam String warehouseCode) {
 
-        return salesOrderService.getFormItemStock(userSub, sku, warehouseCode);
+        return salesOrderService.getFormItemStock(sku, warehouseCode);
     }
 
     @Operation(
@@ -108,12 +100,10 @@ public class SalesOrderController {
     @ResponseStatus(HttpStatus.CREATED)
     @PostMapping("/api/sales-orders")
     public SalesOrderResponse createSalesOrder(
-            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
-            @RequestHeader("X-User-Sub") String userSub,
             @RequestBody @Valid SalesOrderCreateRequest request,
             HttpServletResponse response) {
 
-        SalesOrderResponse created = salesOrderService.createSalesOrder(userSub, request);
+        SalesOrderResponse created = salesOrderService.createSalesOrder(request);
         // 201 Created — 생성 리소스 위치를 Location 헤더로 안내(raw DTO 반환이라 헤더는 서블릿 응답에 직접 세팅).
         response.setHeader(HttpHeaders.LOCATION, "/api/sales-orders/" + created.soNumber());
         return created;
@@ -126,13 +116,11 @@ public class SalesOrderController {
                     + "DRAFT 상태인 발주만 수정할 수 있다. 발주 라인은 최대 50개까지 가능하다.")
     @PutMapping("/api/sales-orders/{soNumber}")
     public SalesOrderResponse updateDraft(
-            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
-            @RequestHeader("X-User-Sub") String userSub,
             @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
             @PathVariable String soNumber,
             @RequestBody @Valid SalesOrderCreateRequest request) {
 
-        return salesOrderService.updateDraft(userSub, soNumber, request);
+        return salesOrderService.updateDraft(soNumber, request);
     }
 
     @Operation(
@@ -143,14 +131,12 @@ public class SalesOrderController {
                     + "false면 Inventory를 호출하지 않고 각 라인의 stock을 null로 반환한다.")
     @GetMapping("/api/sales-orders/{soNumber}")
     public SalesOrderDetailResponse getSalesOrderDetail(
-            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
-            @RequestHeader("X-User-Sub") String userSub,
             @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
             @PathVariable String soNumber,
             @Parameter(description = "라인별 재고 포함 여부. false면 Inventory 미조회·stock=null (기본 true)")
             @RequestParam(defaultValue = "true") boolean includeStock) {
 
-        return salesOrderService.getSalesOrderDetail(userSub, soNumber, includeStock);
+        return salesOrderService.getSalesOrderDetail(soNumber, includeStock);
     }
 
     @Operation(
@@ -161,14 +147,12 @@ public class SalesOrderController {
                     + "창고가 없거나 비활성이면 422. 조회라 멱등키 불필요.")
     @GetMapping("/api/sales-orders/{soNumber}/availability")
     public SalesOrderAvailabilityResponse checkAvailability(
-            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
-            @RequestHeader("X-User-Sub") String userSub,
             @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
             @PathVariable String soNumber,
             @Parameter(description = "점검할 출고 후보 창고 코드 (예: WH-HQ-001)", required = true)
             @RequestParam String warehouseCode) {
 
-        return salesOrderService.checkAvailability(userSub, soNumber, warehouseCode);
+        return salesOrderService.checkAvailability(soNumber, warehouseCode);
     }
 
     @Operation(
@@ -178,12 +162,10 @@ public class SalesOrderController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @DeleteMapping("/api/sales-orders/{soNumber}")
     public void deleteDraft(
-            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
-            @RequestHeader("X-User-Sub") String userSub,
             @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
             @PathVariable String soNumber) {
 
-        salesOrderService.deleteDraft(userSub, soNumber);
+        salesOrderService.deleteDraft(soNumber);
     }
 
     @Operation(
@@ -191,12 +173,10 @@ public class SalesOrderController {
             description = "지점 매니저(BRANCH_MANAGER)가 본인 소속 창고의 DRAFT를 제출한다. ")
     @PatchMapping("/api/sales-orders/{soNumber}/submit")
     public SalesOrderResponse submitSalesOrder(
-            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
-            @RequestHeader("X-User-Sub") String userSub,
             @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
             @PathVariable String soNumber) {
 
-        return salesOrderService.submitSalesOrder(userSub, soNumber);
+        return salesOrderService.submitSalesOrder(soNumber);
     }
 
     @Operation(
@@ -205,12 +185,10 @@ public class SalesOrderController {
                     + "상태를 CANCELED로 전이하며 canceled* 스냅샷을 기록한다.")
     @PatchMapping("/api/sales-orders/{soNumber}/cancel")
     public SalesOrderResponse cancelSalesOrder(
-            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
-            @RequestHeader("X-User-Sub") String userSub,
             @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
             @PathVariable String soNumber) {
 
-        return salesOrderService.cancelSalesOrder(userSub, soNumber);
+        return salesOrderService.cancelSalesOrder(soNumber);
     }
 
     @Operation(
@@ -221,15 +199,13 @@ public class SalesOrderController {
                     + "재고 부족 시 422를 반환한다.")
     @PatchMapping("/api/sales-orders/{soNumber}/approve")
     public SalesOrderResponse approveSalesOrder(
-            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
-            @RequestHeader("X-User-Sub") String userSub,
             @Parameter(description = "재시도 멱등키(작업 1건당 UUIDv4, 재시도 시 동일 키 재사용). 위험 명령이라 필수.", required = true)
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
             @PathVariable String soNumber,
             @RequestBody @Valid SalesOrderApproveRequest request) {
 
-        return salesOrderService.approveSalesOrder(userSub, soNumber, request, idempotencyKey);
+        return salesOrderService.approveSalesOrder(soNumber, request, idempotencyKey);
     }
 
     @Operation(
@@ -238,13 +214,11 @@ public class SalesOrderController {
                     + "상태를 REJECTED로 전이하며 rejected* 스냅샷을 기록한다.")
     @PatchMapping("/api/sales-orders/{soNumber}/reject")
     public SalesOrderResponse rejectSalesOrder(
-            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
-            @RequestHeader("X-User-Sub") String userSub,
             @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
             @PathVariable String soNumber,
             @RequestBody @Valid SalesOrderRejectRequest request) {
 
-        return salesOrderService.rejectSalesOrder(userSub, soNumber, request);
+        return salesOrderService.rejectSalesOrder(soNumber, request);
     }
 
     @Operation(
@@ -254,14 +228,12 @@ public class SalesOrderController {
                     + "상태를 DELIVERED로 전이하며 received* 스냅샷을 기록한다.")
     @PatchMapping("/api/sales-orders/{soNumber}/deliver")
     public SalesOrderResponse deliverSalesOrder(
-            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
-            @RequestHeader("X-User-Sub") String userSub,
             @Parameter(description = "재시도 멱등키(작업 1건당 UUIDv4, 재시도 시 동일 키 재사용). 위험 명령이라 필수.", required = true)
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
             @PathVariable String soNumber) {
 
-        return salesOrderService.deliverSalesOrder(userSub, soNumber, idempotencyKey);
+        return salesOrderService.deliverSalesOrder(soNumber, idempotencyKey);
     }
 
     @Operation(
@@ -269,11 +241,9 @@ public class SalesOrderController {
             description = "본사(ADMIN·HQ_*) 화면 상단 발주 KPI 2종을 전 지점 전역 집계해 반환한다. "
                     + "totalActiveCount=활성 발주 수(DRAFT·CANCELED·REJECTED 제외), pendingApprovalCount=승인 대기 수(REQUESTED).")
     @GetMapping("/api/sales-orders/kpis/hq")
-    public HqSalesOrderKpiResponse getHqKpis(
-            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
-            @RequestHeader("X-User-Sub") String userSub) {
+    public HqSalesOrderKpiResponse getHqKpis() {
 
-        return salesOrderService.getHqKpis(userSub);
+        return salesOrderService.getHqKpis();
     }
 
     @Operation(
@@ -282,10 +252,8 @@ public class SalesOrderController {
                     + "totalActiveCount=전체 발주 수(CANCELED·REJECTED 제외, DRAFT 포함), "
                     + "pendingApprovalCount=승인 대기 수(REQUESTED), pendingArrivalCount=도착 대기 수(SHIPPED).")
     @GetMapping("/api/sales-orders/kpis/branches")
-    public BranchSalesOrderKpiResponse getBranchKpis(
-            @Parameter(description = "요청자 식별자(JWT sub). 임시로 헤더 전달", required = true)
-            @RequestHeader("X-User-Sub") String userSub) {
+    public BranchSalesOrderKpiResponse getBranchKpis() {
 
-        return salesOrderService.getBranchKpis(userSub);
+        return salesOrderService.getBranchKpis();
     }
 }

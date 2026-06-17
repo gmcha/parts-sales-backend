@@ -12,6 +12,7 @@ import com.pkm.salesbackend.domain.so.exception.WarehouseNotFoundException;
 import com.pkm.salesbackend.global.idempotency.ConcurrentRequestException;
 import com.pkm.salesbackend.global.idempotency.IdempotencyKeyMismatchException;
 import com.pkm.salesbackend.global.idempotency.IdempotencyKeyRequiredException;
+import com.pkm.salesbackend.global.exception.dto.ValidationError;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -28,6 +29,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -70,8 +72,16 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                         : e.getDefaultMessage())
                 .collect(Collectors.joining(", "));
 
+        // errors[]: 필드 매핑용 배열(에러표준 §3.1). 클래스레벨 위반은 field 생략(null → NON_NULL).
+        List<ValidationError> errors = ex.getBindingResult().getAllErrors().stream()
+                .map(e -> e instanceof FieldError fe
+                        ? new ValidationError(fe.getField(), e.getDefaultMessage())
+                        : new ValidationError(null, e.getDefaultMessage()))
+                .toList();
+
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, detail);
         problem.setProperty("code", "COMMON_INVALID_INPUT");
+        problem.setProperty("errors", errors);
         return handleExceptionInternal(ex, problem, headers, HttpStatus.BAD_REQUEST, request);
     }
 

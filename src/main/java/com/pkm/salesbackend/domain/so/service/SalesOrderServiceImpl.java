@@ -16,6 +16,7 @@ import com.pkm.salesbackend.domain.so.dto.SalesOrderListResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderRejectRequest;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderResponse;
 import com.pkm.salesbackend.domain.so.dto.SalesOrderSearchCondition;
+import com.pkm.salesbackend.domain.so.mapper.SalesOrderMapper;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderLineAggregate;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderLineRepository;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderRepository;
@@ -72,6 +73,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private final SalesItemClient salesItemClient;
     private final SalesInventoryClient salesInventoryClient;
     private final IdempotencyService idempotencyService;
+    private final SalesOrderMapper salesOrderMapper;
 
     private static final int DEFAULT_RANGE_DAYS = 90;
     private static final long MAX_RANGE_DAYS = 365;
@@ -79,7 +81,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     public PageResponse<SalesOrderResponse> getSalesOrderList(Pageable pageable) {
         Page<SalesOrder> page = salesOrderRepository.findAll(pageable);
-        return PageResponse.of(page.map(SalesOrderResponse::from));
+        return PageResponse.of(page.map(salesOrderMapper::toResponse));
     }
 
     @Override
@@ -158,7 +160,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             SalesOrderLineAggregate agg = aggMap.get(o.getSoNumber());
             long itemCount = agg != null ? agg.getItemCount() : 0L;
             long totalQuantity = agg != null ? agg.getTotalQuantity() : 0L;
-            return SalesOrderListResponse.of(o, itemCount, totalQuantity);
+            return salesOrderMapper.toListResponse(o, itemCount, totalQuantity);
         });
         return PageResponse.of(mapped);
     }
@@ -194,7 +196,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         StockInfo stock = salesInventoryClient.findStocks(warehouseCode, List.of(sku))
                 .getOrDefault(sku, StockInfo.empty(sku));
 
-        return OrderItemStockResponse.of(warehouseCode, item, stock);
+        return salesOrderMapper.toOrderItemStockResponse(warehouseCode, item, stock);
     }
 
     @Override
@@ -236,7 +238,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             stockBySku = normalized;
         }
 
-        return SalesOrderDetailResponse.of(order, lines, stockBySku);
+        return salesOrderMapper.toDetailResponse(order, lines, stockBySku);
     }
 
     @Override
@@ -326,35 +328,21 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
         // 6. soNumber 채번 및 SalesOrder 생성 (창고코드·창고명·totalAmount 스냅샷 포함)
         String soNumber = generateSoNumber();
-        SalesOrder order = SalesOrder.builder()
-                .soNumber(soNumber)
-                .fromWarehouseCode(fromWarehouseCode)
-                .fromWarehouseName(warehouse.name())
-                .totalAmount(totalAmount)
-                .note(request.note())
-                .draftAt(OffsetDateTime.now(clock))
-                .draftBy(user.employeeNumber())
-                .draftName(user.name())
-                .build();
+        SalesOrder order = salesOrderMapper.toSalesOrder(
+                soNumber, fromWarehouseCode, warehouse.name(),
+                totalAmount, request.note(), user, OffsetDateTime.now(clock));
 
         // 7. 라인 추가 (sku·quantity + 부품 스냅샷) — 연관관계로 묶어두면 8.의 save에서 cascade로 함께 저장된다.
         for (int i = 0; i < lines.size(); i++) {
             SalesOrderLineRequest lineReq = lines.get(i);
             ItemInfo item = itemMap.get(lineReq.sku());
-            order.addLine(SalesOrderLine.builder()
-                    .lineNo((long) (i + 1))
-                    .sku(lineReq.sku())
-                    .nameSnapshot(item.name())
-                    .unitPriceSnapshot(item.unitPrice())
-                    .unitSnapshot(item.unit())
-                    .quantity(lineReq.quantity())
-                    .build());
+            order.addLine(salesOrderMapper.toSalesOrderLine((long) (i + 1), lineReq, item));
         }
 
         // 8. 발주 저장 — cascade=ALL이라 라인도 함께 INSERT된다.
         salesOrderRepository.save(order);
 
-        return SalesOrderResponse.from(order);
+        return salesOrderMapper.toResponse(order);
     }
 
     @Override
@@ -417,14 +405,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 unitPriceSnapshot = item.unitPrice();
                 unitSnapshot = item.unit();
             }
-            newLines.add(SalesOrderLine.builder()
-                    .lineNo((long) (i + 1))
-                    .sku(lineReq.sku())
-                    .nameSnapshot(nameSnapshot)
-                    .unitPriceSnapshot(unitPriceSnapshot)
-                    .unitSnapshot(unitSnapshot)
-                    .quantity(lineReq.quantity())
-                    .build());
+            newLines.add(salesOrderMapper.toSalesOrderLine(
+                    (long) (i + 1), lineReq.sku(), lineReq.quantity(),
+                    nameSnapshot, unitPriceSnapshot, unitSnapshot));
             totalAmount += (long) unitPriceSnapshot * lineReq.quantity();
         }
 
@@ -440,7 +423,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         order.updateDraft(request.note(), totalAmount, user.employeeNumber(), user.name(), now);
         order.touch(now);
 
-        return SalesOrderResponse.from(order);
+        return salesOrderMapper.toResponse(order);
     }
 
     @Override
@@ -496,7 +479,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 6. 상태 전환
         order.submit(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
 
-        return SalesOrderResponse.from(order);
+        return salesOrderMapper.toResponse(order);
     }
 
     @Override
@@ -568,7 +551,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
 
         // 7. 멱등 레코드 COMPLETED + 응답 저장(같은 트랜잭션 → 상태 전이와 원자적 커밋).
-        SalesOrderResponse response = SalesOrderResponse.from(order);
+        SalesOrderResponse response = salesOrderMapper.toResponse(order);
         idempotencyService.complete(idempotencyKey, 200, response);
         return response;
     }
@@ -627,7 +610,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         order.deliver(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
 
         // 7. 멱등 레코드 COMPLETED + 응답 저장(같은 트랜잭션 → 상태 전이와 원자적 커밋).
-        SalesOrderResponse response = SalesOrderResponse.from(order);
+        SalesOrderResponse response = salesOrderMapper.toResponse(order);
         idempotencyService.complete(idempotencyKey, 200, response);
         return response;
     }
@@ -711,7 +694,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 5. REQUESTED → CANCELED 전이 + canceled* 스냅샷. (상태 검증은 엔티티가 수행)
         order.cancel(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
 
-        return SalesOrderResponse.from(order);
+        return salesOrderMapper.toResponse(order);
     }
 
     @Override
@@ -730,7 +713,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         order.reject(user.employeeNumber(), user.name(),
                 request.rejectCause(), request.rejectNote(), OffsetDateTime.now(clock));
 
-        return SalesOrderResponse.from(order);
+        return salesOrderMapper.toResponse(order);
     }
 
     // ── 공통 해소 헬퍼 ─────────────────────────────────────────

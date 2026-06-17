@@ -14,8 +14,22 @@ spring:
   sql:
     init:
       mode: always
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # iss 검증용 — 토큰에 박힌 외부(KC_HOSTNAME) 값과 정확히 일치해야 함.
+          issuer-uri: ${SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI}
+          # 공개키 조회용 — 내부 DNS(http://keycloak:8080/...). 컨테이너가 외부 issuer로 못 나가는
+          # 환경 필수: issuer-uri 단독이면 부팅 시 외부주소로 /.well-known 디스커버리 → Tailscale 경로 없어 타임아웃 → 행.
+          # jwk-set-uri를 주면 디스커버리를 스킵하고 키만 내부에서 가져온다(iss 검증은 issuer-uri로 유지).
+          jwk-set-uri: ${SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI}
 
 # 외부 도메인 — Item 서비스 base URL. ItemApiConfig(@Profile("!mock-item"))가 읽는다.
 # ${ENV:기본값} — 환경변수 ITEM_API_URL이 있으면 그 값, 없으면 뒤의 기본값(compose 네트워크 서비스명).
 item:
   api-url: ${ITEM_API_URL:http://item-backend:8082}
+
+# 외부 도메인 — User 서비스 base URL. UserApiConfig(@Profile("!mock-user"))가 읽는다.
+user:
+  api-url: ${USER_API_URL:http://user-backend:8081}

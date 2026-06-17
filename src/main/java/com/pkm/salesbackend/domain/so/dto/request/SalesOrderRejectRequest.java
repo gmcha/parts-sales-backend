@@ -1,4 +1,4 @@
-package com.pkm.salesbackend.domain.so.dto;
+package com.pkm.salesbackend.domain.so.dto.request;
 
 import com.pkm.salesbackend.domain.so.dto.validation.RejectNoteRequiredWhenOther;
 import com.pkm.salesbackend.domain.so.entity.RejectCause;

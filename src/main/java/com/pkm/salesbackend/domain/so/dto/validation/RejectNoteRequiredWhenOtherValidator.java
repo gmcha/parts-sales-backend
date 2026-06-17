@@ -1,6 +1,6 @@
 package com.pkm.salesbackend.domain.so.dto.validation;
 
-import com.pkm.salesbackend.domain.so.dto.SalesOrderRejectRequest;
+import com.pkm.salesbackend.domain.so.dto.request.SalesOrderRejectRequest;
 import com.pkm.salesbackend.domain.so.entity.RejectCause;
 import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorContext;

@@ -1,4 +1,4 @@
-package com.pkm.salesbackend.domain.so.dto;
+package com.pkm.salesbackend.domain.so.dto.response;
 
 /**
  * 발주 요청 등록 폼 진입 시 미리 채울 컨텍스트.

@@ -35,7 +35,9 @@ public class SalesUserClientImpl implements SalesUserClient {
         try {
             UserApiResponse r = userApiClient.getMe();
             if (r == null) {
-                return Optional.empty();   // 바디 없음 방어 — "없음"으로 처리.
+                // 2xx인데 바디가 비었음 = /me 계약 위반(정상이면 유저 객체, 부재면 404). "사용자 없음"(→404)이
+                // 아니라 다운스트림 비정상으로 처리해 503으로 끊는다(에러표준 §4). 진짜 부재는 아래 NotFound가 잡는다.
+                throw new ExternalServiceException("User 서비스 /me가 빈 바디를 반환(계약 위반)");
             }
             // Sales가 쓰는 필드만 도메인 DTO로 매핑(외부 스키마 격리). 외부 tenancyCode → 도메인 tenancyId.
             return Optional.of(new UserInfo(

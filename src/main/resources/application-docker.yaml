@@ -25,6 +25,9 @@ spring:
           # jwk-set-uri를 주면 디스커버리를 스킵하고 키만 내부에서 가져온다(iss 검증은 issuer-uri로 유지).
           jwk-set-uri: ${SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI}
 
+server:
+  port: 8085                   # 팀 포트 표: Sales = 8085 (Dockerfile EXPOSE 8085와 일치)
+
 # 외부 도메인 — Item 서비스 base URL. ItemApiConfig(@Profile("!mock-item"))가 읽는다.
 # ${ENV:기본값} — 환경변수 ITEM_API_URL이 있으면 그 값, 없으면 뒤의 기본값(compose 네트워크 서비스명).
 item:

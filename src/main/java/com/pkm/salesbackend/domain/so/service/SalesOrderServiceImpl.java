@@ -482,13 +482,24 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         return salesOrderMapper.toResponse(order);
     }
 
+    // 멱등 저장 키 — 선행 문서 soNumber를 그대로 멱등키로 쓰되(규약 §2.3(a)·§4.1), 같은 soNumber라도
+    // approve/deliver는 별개 사건이라 작업별로 스코프한다(규약 §4.1: 서버가 (호출 종류, 키) 단위로 판정).
+    private static String approveIdempotencyKey(String soNumber) {
+        return "so-approve:" + soNumber;
+    }
+
+    private static String deliverIdempotencyKey(String soNumber) {
+        return "so-deliver:" + soNumber;
+    }
+
     @Override
     @Transactional
-    public SalesOrderResponse approveSalesOrder(String soNumber,
-                                                SalesOrderApproveRequest request, String idempotencyKey) {
+    public SalesOrderResponse approveSalesOrder(String soNumber, SalesOrderApproveRequest request) {
         // 0. 요청자 신원은 토큰에서 결정(컨벤션 §9·§12). 멱등성(§11) — 위험 명령(출고).
-        //    키 누락=428, 완료 재요청=원응답 replay, in-flight=409, payload 불일치=422.
+        //    멱등키는 선행 문서 soNumber를 서버가 그대로 쓴다(규약 §2.3(a)·§4.1) — 프론트가 UUID를 만들지 않는다.
+        //    완료 재요청=원응답 replay, in-flight=409, payload 불일치=422.
         //    fingerprint를 사번(preferred_username)에 묶어 다른 사용자가 같은 키로 남의 응답을 replay하지 못하게 한다.
+        String idempotencyKey = approveIdempotencyKey(soNumber);
         UserInfo user = salesUserClient.findCurrentUser()
                 .orElseThrow(UserNotFoundException::new);
         String fp = idempotencyService.fingerprint(
@@ -559,9 +570,11 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
     @Override
     @Transactional
-    public SalesOrderResponse deliverSalesOrder(String soNumber, String idempotencyKey) {
+    public SalesOrderResponse deliverSalesOrder(String soNumber) {
         // 0. 요청자 신원은 토큰에서 결정(컨벤션 §9·§12). 멱등성(§11) — 위험 명령(입고).
+        //    멱등키는 선행 문서 soNumber를 서버가 그대로 쓴다(규약 §2.3(a)·§4.1) — 프론트가 UUID를 만들지 않는다.
         //    body 없는 명령이라 fingerprint는 caller(사번)+method+path. 사번을 묶어 cross-principal replay를 차단한다.
+        String idempotencyKey = deliverIdempotencyKey(soNumber);
         UserInfo user = salesUserClient.findCurrentUser()
                 .orElseThrow(UserNotFoundException::new);
         String fp = idempotencyService.fingerprint(

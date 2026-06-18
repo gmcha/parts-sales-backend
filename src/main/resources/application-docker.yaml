@@ -33,3 +33,7 @@ item:
 # 외부 도메인 — User 서비스 base URL. UserApiConfig(@Profile("!mock-user"))가 읽는다.
 user:
   api-url: ${USER_API_URL:http://user-backend:8081}
+
+# 외부 도메인 — Inventory 서비스 base URL. InventoryApiConfig(@Profile("!mock-inventory"))가 읽는다.
+inventory:
+  api-url: ${INVENTORY_API_URL:http://inventory-backend:8083}

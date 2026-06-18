@@ -39,8 +39,8 @@ inventory:
 # 운영(prod)은 API 문서 노출 차단(Keycloak 컨벤션 §11: Swagger/OpenAPI는 dev 프로파일만).
 # 비활성 시 /v3/api-docs·/swagger-ui가 매핑되지 않아 404 — SecurityConfig의 permitAll은 무해해진다.
 # local/docker(통합 데모)는 base 설정대로 유지.
-springdoc:
-  api-docs:
-    enabled: false
-  swagger-ui:
-    enabled: false
+#springdoc:
+#  api-docs:
+#    enabled: false
+#  swagger-ui:
+#    enabled: false

@@ -21,6 +21,9 @@ spring:
           # 값은 인프라가 ECS task def(env)로 주입.
           issuer-uri: ${SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI}
 
+server:
+  port: 8085                   # 팀 포트 표: Sales = 8085
+
 # 외부 도메인 — Item 서비스 base URL. 값은 인프라가 ECS task def(env)로 주입(기본값 없음 = 누락 시 기동 실패).
 item:
   api-url: ${ITEM_API_URL}
@@ -32,3 +35,12 @@ user:
 # 외부 도메인 — Inventory 서비스 base URL. 값은 인프라가 ECS task def(env)로 주입(기본값 없음 = 누락 시 기동 실패).
 inventory:
   api-url: ${INVENTORY_API_URL}
+
+# 운영(prod)은 API 문서 노출 차단(Keycloak 컨벤션 §11: Swagger/OpenAPI는 dev 프로파일만).
+# 비활성 시 /v3/api-docs·/swagger-ui가 매핑되지 않아 404 — SecurityConfig의 permitAll은 무해해진다.
+# local/docker(통합 데모)는 base 설정대로 유지.
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

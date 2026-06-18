@@ -20,6 +20,9 @@ repositories {
 dependencies {
 	implementation 'org.springframework.boot:spring-boot-h2console'
 	implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+	// /actuator/health — SecurityConfig가 permitAll하고 base yaml server.shutdown=graceful의 헬스체크 짝.
+	// 기본 web 노출은 health 1개뿐(민감 엔드포인트 비노출).
+	implementation 'org.springframework.boot:spring-boot-starter-actuator'
 	// 다운스트림 인가: Gateway가 붙여준 JWT를 검증(서명+iss)하고 role로 인가만 한다.
 	// 토큰 발급/로그인/세션 코드는 없다(Gateway·Keycloak 몫).
 	implementation 'org.springframework.boot:spring-boot-starter-oauth2-resource-server'

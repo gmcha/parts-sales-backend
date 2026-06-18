@@ -21,6 +21,9 @@ spring:
           # 값은 인프라가 ECS task def(env)로 주입.
           issuer-uri: ${SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI}
 
+server:
+  port: 8085                   # 팀 포트 표: Sales = 8085
+
 # 외부 도메인 — Item 서비스 base URL. 값은 인프라가 ECS task def(env)로 주입(기본값 없음 = 누락 시 기동 실패).
 item:
   api-url: ${ITEM_API_URL}

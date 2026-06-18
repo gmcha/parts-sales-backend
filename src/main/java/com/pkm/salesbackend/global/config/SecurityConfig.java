@@ -1,5 +1,8 @@
 package com.pkm.salesbackend.global.config;
 
+import com.pkm.salesbackend.global.exception.ProblemDetailAccessDeniedHandler;
+import com.pkm.salesbackend.global.exception.ProblemDetailAuthEntryPoint;
+import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -9,8 +12,12 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.AccessDeniedHandler;
+import tools.jackson.databind.json.JsonMapper;
 
+import java.time.Clock;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -21,12 +28,18 @@ import java.util.Map;
 public class SecurityConfig {
 
     @Bean
-    public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain filterChain(HttpSecurity http, JsonMapper jsonMapper, Clock clock) throws Exception {
+        // 401/403 포맷 핸들러(에러표준 §11(a)). 여기선 배선만 — 포맷의 단일 진실은 핸들러 클래스가 소유한다.
+        AuthenticationEntryPoint authEntryPoint = new ProblemDetailAuthEntryPoint(jsonMapper, clock);
+        AccessDeniedHandler accessDeniedHandler = new ProblemDetailAccessDeniedHandler(jsonMapper, clock);
         http
             .csrf(csrf -> csrf.disable())
             // 다운스트림은 무조건 stateless. 세션 만들지 않는다.
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authorizeHttpRequests(auth -> auth
+                // §11(b)② ERROR 디스패치 permitAll — STATELESS 리소스 서버에선 /error 재디스패치 때 복원할
+                // 인증 컨텍스트가 없어, 이게 없으면 ProblemDetailErrorController(§11(b)①)에 닿기 전 401로 샌다.
+                .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                 .requestMatchers("/actuator/health/**").permitAll()
                 // Swagger UI·OpenAPI 문서는 토큰 없이 접근(Authorize 버튼으로 토큰을 넣어 호출한다).
                 .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
@@ -37,6 +50,9 @@ public class SecurityConfig {
             )
             .oauth2ResourceServer(oauth2 -> oauth2
                 .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))
+                // §11(a) 401/403을 ProblemDetail로 통일. 기본 BearerToken 핸들러(빈 바디)를 대체.
+                .authenticationEntryPoint(authEntryPoint)
+                .accessDeniedHandler(accessDeniedHandler)
             );
         return http.build();
     }

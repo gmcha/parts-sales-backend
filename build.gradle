@@ -42,8 +42,6 @@ dependencies {
 	testAnnotationProcessor 'org.projectlombok:lombok'
 	implementation 'org.springframework.boot:spring-boot-starter-validation'
 	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.0.3'
-	// 팀 컨벤션 고정: springdoc 3.0.3이 끌어오는 swagger-ui 5.32.2를 5.32.6으로 오버라이드
-	implementation 'org.webjars:swagger-ui:5.32.6'
 }
 
 tasks.named('test') {

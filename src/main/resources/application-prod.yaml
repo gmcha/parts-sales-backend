@@ -28,3 +28,7 @@ item:
 # 외부 도메인 — User 서비스 base URL. 값은 인프라가 ECS task def(env)로 주입(기본값 없음 = 누락 시 기동 실패).
 user:
   api-url: ${USER_API_URL}
+
+# 외부 도메인 — Inventory 서비스 base URL. 값은 인프라가 ECS task def(env)로 주입(기본값 없음 = 누락 시 기동 실패).
+inventory:
+  api-url: ${INVENTORY_API_URL}

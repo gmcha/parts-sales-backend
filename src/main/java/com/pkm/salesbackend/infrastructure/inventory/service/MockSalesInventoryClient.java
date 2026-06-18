@@ -34,7 +34,7 @@ public class MockSalesInventoryClient implements SalesInventoryClient {
     private static Map<String, StockInfo> buildStocks() {
         Map<String, StockInfo> m = new LinkedHashMap<>();
         // WH-HQ-001 (본사 중앙창고)
-        put(m, "WH-HQ-001", "ENG-OIL-5W30-1L",   245, 50);
+        put(m, "WH-HQ-001", "ENG-OIL-5W30-1L",   245, 100);
         put(m, "WH-HQ-001", "ENG-OIL-5W30-4L",   120, 30);
         put(m, "WH-HQ-001", "ENG-OIL-0W20-4L",    55, 20);
         put(m, "WH-HQ-001", "MIS-OIL-ATF-4L",     35, 18);
@@ -73,7 +73,7 @@ public class MockSalesInventoryClient implements SalesInventoryClient {
         put(m, "WH-HQ-001", "WPR-BLD-20",          0, 35);
         put(m, "WH-HQ-001", "TIR-205-55-16",      28, 20);
         put(m, "WH-HQ-001", "TIR-225-45-17",      22, 15);
-        put(m, "WH-HQ-001", "WSH-FLU-2L",        145, 50);
+        put(m, "WH-HQ-001", "WSH-FLU-2L",        100, 10);
         // WH-HQ-002 (판교 물류센터)
         put(m, "WH-HQ-002", "ENG-OIL-5W30-1L",    80, 30);
         put(m, "WH-HQ-002", "ENG-OIL-5W30-4L",    35, 20);
@@ -88,8 +88,8 @@ public class MockSalesInventoryClient implements SalesInventoryClient {
         put(m, "WH-BR-001", "BRK-FLU-DOT4-1L",    22, 15);
         put(m, "WH-BR-001", "BAT-12V-60",          5,  8);
         put(m, "WH-BR-001", "WPR-BLD-24",         18, 15);
-        put(m, "WH-BR-001", "WSH-FLU-2L",         38, 20);
-        put(m, "WH-BR-001", "ENG-OIL-5W30-1L",     0, 20);
+        put(m, "WH-BR-001", "WSH-FLU-2L",         40, 5);
+        put(m, "WH-BR-001", "ENG-OIL-5W30-1L",     100, 100);
         return m;
     }
 

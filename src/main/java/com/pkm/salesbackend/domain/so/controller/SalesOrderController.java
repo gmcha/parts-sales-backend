@@ -199,13 +199,13 @@ public class SalesOrderController {
                     + "재고 부족 시 422를 반환한다.")
     @PatchMapping("/api/sales-orders/{soNumber}/approve")
     public SalesOrderResponse approveSalesOrder(
-            @Parameter(description = "재시도 멱등키(작업 1건당 UUIDv4, 재시도 시 동일 키 재사용). 위험 명령이라 필수.", required = true)
-            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
             @PathVariable String soNumber,
             @RequestBody @Valid SalesOrderApproveRequest request) {
 
-        return salesOrderService.approveSalesOrder(soNumber, request, idempotencyKey);
+        // 멱등키는 선행 문서 번호(soNumber)를 서버가 그대로 사용한다(멱등 규약 §2.3(a)·§4.1).
+        // soNumber가 곧 멱등키 — 프론트가 UUID를 만들어 헤더로 보내지 않는다.
+        return salesOrderService.approveSalesOrder(soNumber, request);
     }
 
     @Operation(
@@ -228,12 +228,12 @@ public class SalesOrderController {
                     + "상태를 DELIVERED로 전이하며 received* 스냅샷을 기록한다.")
     @PatchMapping("/api/sales-orders/{soNumber}/deliver")
     public SalesOrderResponse deliverSalesOrder(
-            @Parameter(description = "재시도 멱등키(작업 1건당 UUIDv4, 재시도 시 동일 키 재사용). 위험 명령이라 필수.", required = true)
-            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Parameter(description = "발주 번호 (예: SO-2026-0123)", required = true)
             @PathVariable String soNumber) {
 
-        return salesOrderService.deliverSalesOrder(soNumber, idempotencyKey);
+        // 멱등키는 선행 문서 번호(soNumber)를 서버가 그대로 사용한다(멱등 규약 §2.3(a)·§4.1).
+        // soNumber가 곧 멱등키 — 프론트가 UUID를 만들어 헤더로 보내지 않는다.
+        return salesOrderService.deliverSalesOrder(soNumber);
     }
 
     @Operation(

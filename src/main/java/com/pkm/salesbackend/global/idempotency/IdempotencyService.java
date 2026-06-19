@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.HexFormat;
 import java.util.Optional;
@@ -48,6 +49,11 @@ public class IdempotencyService {
     private final JsonMapper jsonMapper;
     private final Clock clock;
 
+    // 고아 IN_PROGRESS takeover 임계(§10.5 staleness). 크래시로 complete/abort가 누락돼 남은 IN_PROGRESS를
+    // 이 시간 경과 후 버려진 것으로 보고 재선점한다. 명령 최대 소요(외부 connect 2s + read 5s 등 합 ~십수초)보다
+    // 보수적으로 크게 잡아, 살아있는 in-flight를 오인 탈취(→ 이중 외부 호출)할 위험을 없앤다.
+    private static final Duration STALE_AFTER = Duration.ofMinutes(5);
+
     /**
      * caller+method+path+body(JSON) → SHA-256 hex. body가 null이면(본문 없는 명령) 빈 문자열로 처리.
      * <p>호출자 식별자(caller)를 포함해, 다른 principal이 같은 키를 제시해도 fingerprint가 달라져
@@ -77,20 +83,37 @@ public class IdempotencyService {
             throw new IdempotencyKeyRequiredException("이 명령에는 Idempotency-Key 헤더가 필요합니다.");
         }
 
-        Optional<IdempotencyRecord> existing = repository.findByIdempotencyKey(key);
-        if (existing.isPresent()) {
-            return decide(existing.get(), fingerprint, responseType);
-        }
+        boolean tookOver = false;
+        while (true) {
+            Optional<IdempotencyRecord> existing = repository.findByIdempotencyKey(key);
+            if (existing.isPresent()) {
+                IdempotencyRecord record = existing.get();
+                // 고아 IN_PROGRESS(크래시로 complete/abort 누락분)는 STALE_AFTER 경과 시 takeover한다(§10.5).
+                // takeover 후 외부 명령을 재호출해도 Inventory가 soNumber로 멱등 처리(§4.1)하므로 이중 반영은 없다.
+                // takeover는 1회만 — 무한 루프·연쇄 탈취를 막는다. COMPLETED 행은 대상 아님(24h 만료 배치가 정리).
+                if (!tookOver && !record.isCompleted() && isStale(record)) {
+                    store.delete(key);   // IN_PROGRESS 한정 삭제 — 그 사이 COMPLETED 됐으면 삭제되지 않음
+                    tookOver = true;
+                    continue;            // 다시 읽어 선점(빈 자리면 insert, COMPLETED면 replay)
+                }
+                return decide(record, fingerprint, responseType);
+            }
 
-        try {
-            store.insertInProgress(key, fingerprint, OffsetDateTime.now(clock));
-            return Optional.empty(); // PROCEED — 우리가 IN_PROGRESS 행의 소유자
-        } catch (DataIntegrityViolationException race) {
-            // 경쟁: read~insert 사이 다른 요청이 먼저 선점. 다시 읽어 매트릭스대로 분기.
-            IdempotencyRecord now = repository.findByIdempotencyKey(key)
-                    .orElseThrow(() -> race);
-            return decide(now, fingerprint, responseType);
+            try {
+                store.insertInProgress(key, fingerprint, OffsetDateTime.now(clock));
+                return Optional.empty(); // PROCEED — 우리가 IN_PROGRESS 행의 소유자
+            } catch (DataIntegrityViolationException race) {
+                // 경쟁: read~insert 사이 다른 요청이 먼저 선점. 다시 읽어 매트릭스대로 분기(새 행은 fresh → takeover 안 함).
+                IdempotencyRecord now = repository.findByIdempotencyKey(key)
+                        .orElseThrow(() -> race);
+                return decide(now, fingerprint, responseType);
+            }
         }
+    }
+
+    /** 고아 IN_PROGRESS 판정 — created_at이 STALE_AFTER 이전이면 크래시로 버려진 행으로 본다. */
+    private boolean isStale(IdempotencyRecord record) {
+        return record.getCreatedAt().isBefore(OffsetDateTime.now(clock).minus(STALE_AFTER));
     }
 
     private <T> Optional<T> decide(IdempotencyRecord record, String fingerprint, Class<T> responseType) {

@@ -42,7 +42,12 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import jakarta.annotation.PostConstruct;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -60,9 +65,11 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
-@Transactional(readOnly = true)
 @RequiredArgsConstructor
 public class SalesOrderServiceImpl implements SalesOrderService {
+    // 클래스 레벨 @Transactional(readOnly=true)는 제거됨 — 그게 조회 메서드의 외부 호출까지 트랜잭션으로 감쌌다.
+    // 모든 메서드는 외부 통신을 트랜잭션 밖에서 하고, DB 구간만 명시적 read/writeTx로 감싼다(컨벤션: 외부 통신은 tx 밖).
+    // DB 접근이 없는 메서드(getCreateForm·getFormItemStock)는 어떤 tx도 열지 않는다.
 
     private static final int MAX_LINES = 50;
 
@@ -74,14 +81,36 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private final SalesInventoryClient salesInventoryClient;
     private final IdempotencyService idempotencyService;
     private final SalesOrderMapper salesOrderMapper;
+    private final PlatformTransactionManager txManager;
+
+    // 외부 통신(User·Item·Inventory)은 트랜잭션 밖이어야 한다(컨벤션). approve/deliver는 외부 호출 사이에
+    // DB 구간이 끼므로, 자기호출로 @Transactional 프록시가 무력화되는 것을 피하려 명시적 TransactionTemplate으로
+    // 짧은 트랜잭션을 직접 연다(읽기=readTx, 쓰기=writeTx). @PostConstruct에서 1회 구성.
+    private TransactionTemplate readTx;
+    private TransactionTemplate writeTx;
+
+    @PostConstruct
+    private void initTransactionTemplates() {
+        this.writeTx = new TransactionTemplate(txManager);
+        this.readTx = new TransactionTemplate(txManager);
+        this.readTx.setReadOnly(true);
+    }
+
+    // 외부 호출(트랜잭션 밖)과 DB 트랜잭션 사이로 넘기는 값 홀더 — 엔티티가 아닌 평범한 값만 담아
+    // detach 이후/세션 밖에서도 안전하게 쓴다(lazy 로딩 누수 방지).
+    private record LineSnapshot(String name, int unitPrice, String unit) {}
+    private record DraftEditPlan(Map<String, LineSnapshot> existingBySku, Set<String> newSkus) {}
+    private record SubmitPlan(Set<String> skus, String fromWarehouseCode) {}
+    private record DetailData(SalesOrder order, List<SalesOrderLine> lines, String fromWarehouseCode) {}
 
     private static final int DEFAULT_RANGE_DAYS = 90;
     private static final long MAX_RANGE_DAYS = 365;
 
     @Override
     public PageResponse<SalesOrderResponse> getSalesOrderList(Pageable pageable) {
-        Page<SalesOrder> page = salesOrderRepository.findAll(pageable);
-        return PageResponse.of(page.map(salesOrderMapper::toResponse));
+        // DB·매핑만 — 외부 호출 없음. 읽기 tx로 감싸 readOnly 최적화 + 일관 스냅샷.
+        return readTx.execute(txStatus ->
+                PageResponse.of(salesOrderRepository.findAll(pageable).map(salesOrderMapper::toResponse)));
     }
 
     @Override
@@ -145,22 +174,23 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         List<Status> statusFilter = isEmpty(cond.statuses()) ? null : cond.statuses();
         List<Status> excludedFilter = isEmpty(excludedStatuses) ? null : excludedStatuses;
 
-        Page<SalesOrder> page = salesOrderRepository.search( // 동적쿼리 제거 (JPQL로 대체)
-                keywordPattern, statusFilter, warehouseCode, excludedFilter,
-                startInclusive, endExclusive, fixedPageable);
-
-        // 4. 라인 집계(itemCount·totalQuantity) — 페이지 soNumber들만 1쿼리로
-        List<String> soNumbers = page.getContent().stream().map(SalesOrder::getSoNumber).toList();
-        Map<String, SalesOrderLineAggregate> aggMap = soNumbers.isEmpty()
-                ? Map.of()
-                : salesOrderLineRepository.aggregateBySoNumbers(soNumbers).stream()
-                        .collect(Collectors.toMap(SalesOrderLineAggregate::getSoNumber, a -> a));
-
-        Page<SalesOrderListResponse> mapped = page.map(o -> {
-            SalesOrderLineAggregate agg = aggMap.get(o.getSoNumber());
-            long itemCount = agg != null ? agg.getItemCount() : 0L;
-            long totalQuantity = agg != null ? agg.getTotalQuantity() : 0L;
-            return salesOrderMapper.toListResponse(o, itemCount, totalQuantity);
+        // 4. [읽기 tx] 페이징 조회 + 라인 집계 — 외부 호출(findCurrentUser)은 위에서 이미 끝남.
+        Page<SalesOrderListResponse> mapped = readTx.execute(txStatus -> {
+            Page<SalesOrder> page = salesOrderRepository.search( // 동적쿼리 제거 (JPQL로 대체)
+                    keywordPattern, statusFilter, warehouseCode, excludedFilter,
+                    startInclusive, endExclusive, fixedPageable);
+            // 라인 집계(itemCount·totalQuantity) — 페이지 soNumber들만 1쿼리로
+            List<String> soNumbers = page.getContent().stream().map(SalesOrder::getSoNumber).toList();
+            Map<String, SalesOrderLineAggregate> aggMap = soNumbers.isEmpty()
+                    ? Map.of()
+                    : salesOrderLineRepository.aggregateBySoNumbers(soNumbers).stream()
+                            .collect(Collectors.toMap(SalesOrderLineAggregate::getSoNumber, a -> a));
+            return page.map(o -> {
+                SalesOrderLineAggregate agg = aggMap.get(o.getSoNumber());
+                long itemCount = agg != null ? agg.getItemCount() : 0L;
+                long totalQuantity = agg != null ? agg.getTotalQuantity() : 0L;
+                return salesOrderMapper.toListResponse(o, itemCount, totalQuantity);
+            });
         });
         return PageResponse.of(mapped);
     }
@@ -203,33 +233,34 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     public SalesOrderDetailResponse getSalesOrderDetail(String soNumber, boolean includeStock) {
         // 상세 조회 — 로그인 사용자면 접근하되, 데이터 범위는 목록(getSalesOrders)과 동일하게 권한별로 제한한다.
         //   본사(ADMIN·HQ_*): 전체 열람 / 지점(BRANCH_*): 자기 소속 창고(tenancyId)의 발주만.
-        UserInfo user = salesUserClient.findCurrentUser()
+        UserInfo user = salesUserClient.findCurrentUser()   // 외부 호출, 트랜잭션 밖
                 .orElseThrow(UserNotFoundException::new);
 
-        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
-                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
-
-        if (BRANCH_ROLES.contains(user.role())) {
-            // 지점은 타 지점 발주를 soNumber만 바꿔 들여다보지 못하도록 자기 창고로 한정.
-            // Tenancy 위반은 403이 아니라 404로 은닉한다(리소스 존재 사실 노출 방지 — 에러표준 §4).
-            // 메시지도 일반 not-found와 동일하게 맞춰 "존재하지만 권한 없음"과 "없음"을 구분 불가능하게 한다.
-            if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-                throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
+        // [읽기 tx] 대상 조회 + 권한/tenancy 범위 제한 + 라인 materialize(lazy를 tx 안에서 초기화해 들고 나온다).
+        DetailData data = readTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            if (BRANCH_ROLES.contains(user.role())) {
+                // 지점은 타 지점 발주를 soNumber만 바꿔 들여다보지 못하도록 자기 창고로 한정.
+                // Tenancy 위반은 403이 아니라 404로 은닉한다(리소스 존재 사실 노출 방지 — 에러표준 §4).
+                // 메시지도 일반 not-found와 동일하게 맞춰 "존재하지만 권한 없음"과 "없음"을 구분 불가능하게 한다.
+                if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+                    throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
+                }
+            } else if (!HQ_ROLES.contains(user.role())) {
+                throw new ForbiddenRoleException("발주 요청 상세 조회 권한이 없습니다.");
             }
-        } else if (!HQ_ROLES.contains(user.role())) {
-            throw new ForbiddenRoleException("발주 요청 상세 조회 권한이 없습니다.");
-        }
+            // 연관 라인을 tx 안에서 초기화해 detached 리스트로 들고 나온다(open-in-view=false).
+            List<SalesOrderLine> lines = new ArrayList<>(order.getLines());
+            return new DetailData(order, lines, order.getFromWarehouseCode());
+        });
 
-        // 연관관계로 라인 조회 — 같은 트랜잭션 안에서 LAZY 로딩된다.
-        List<SalesOrderLine> lines = order.getLines();
-
-        // 라인별 재고(current/safety)는 출고 창고 기준으로 Inventory에서 일괄 조회.
-        // includeStock=false면 Inventory를 호출하지 않고 빈 맵을 넘긴다 → 응답 stock은 null.
-        // skus가 비면 findStocks 계약(not empty) 위반이므로, 라인이 없을 땐 호출하지 않는다.
+        // [트랜잭션 밖] 라인별 재고(current/safety)는 출고 창고 기준으로 Inventory에서 일괄 조회 — 외부 호출.
+        // includeStock=false면 호출하지 않고 빈 맵 → 응답 stock은 null. 라인이 비면 findStocks 계약(not empty) 보호.
         Map<String, StockInfo> stockBySku = Map.of();
-        if (includeStock && !lines.isEmpty()) {
-            Set<String> skus = lines.stream().map(SalesOrderLine::getSku).collect(Collectors.toSet());
-            Map<String, StockInfo> fetched = salesInventoryClient.findStocks(order.getFromWarehouseCode(), skus);
+        if (includeStock && !data.lines().isEmpty()) {
+            Set<String> skus = data.lines().stream().map(SalesOrderLine::getSku).collect(Collectors.toSet());
+            Map<String, StockInfo> fetched = salesInventoryClient.findStocks(data.fromWarehouseCode(), skus);
             // 구현체가 부분 맵을 줘도 NPE 없도록 요청한 모든 sku를 0(DEFAULT)으로 정규화.
             Map<String, StockInfo> normalized = new HashMap<>();
             for (String sku : skus) {
@@ -238,29 +269,32 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             stockBySku = normalized;
         }
 
-        return salesOrderMapper.toDetailResponse(order, lines, stockBySku);
+        return salesOrderMapper.toDetailResponse(data.order(), data.lines(), stockBySku);
     }
 
     @Override
     public SalesOrderAvailabilityResponse checkAvailability(String soNumber, String warehouseCode) {
         // 발주 승인 결정 지원용 점검 — 본사 의사결정자(ADMIN·HQ_MANAGER)만. (승인과 동일 권한)
-        UserInfo user = salesUserClient.findCurrentUser()
+        UserInfo user = salesUserClient.findCurrentUser()   // 외부 호출, 트랜잭션 밖
                 .orElseThrow(UserNotFoundException::new);
         validateRole(user, HQ_DECISION_ROLES, "발주 가용성 점검은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
 
-        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
-                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+        // [읽기 tx] 대상 조회 + 라인 sku별 요청 수량 집계(lazy 라인을 tx 안에서 읽어 평범한 맵으로 들고 나온다).
+        //   라인 순서 보존(LinkedHashMap), 중복 sku는 방어적으로 합산. 존재 검증을 창고 검증보다 먼저 둔다(원래 순서 유지).
+        Map<String, Integer> requestedBySku = readTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            Map<String, Integer> agg = new LinkedHashMap<>();
+            order.getLines().stream()
+                    .sorted(Comparator.comparing(SalesOrderLine::getLineNo))
+                    .forEach(line -> agg.merge(line.getSku(), line.getQuantity(), Integer::sum));
+            return agg;
+        });
 
-        // 점검 대상 창고 존재·활성 검증 — 없거나 비활성이면 422(SO_WAREHOUSE_NOT_FOUND). 승인 플로우와 동일.
+        // 점검 대상 창고 존재·활성 검증 — 외부 호출(트랜잭션 밖). 없거나 비활성이면 422(SO_WAREHOUSE_NOT_FOUND). 승인 플로우와 동일.
         WarehouseInfo warehouse = resolveActiveWarehouse(warehouseCode);
 
-        // 라인 sku별 요청 수량 집계 — 라인 순서 보존(LinkedHashMap), 중복 sku는 방어적으로 합산.
-        Map<String, Integer> requestedBySku = new LinkedHashMap<>();
-        order.getLines().stream()
-                .sorted(Comparator.comparing(SalesOrderLine::getLineNo))
-                .forEach(line -> requestedBySku.merge(line.getSku(), line.getQuantity(), Integer::sum));
-
-        // 재고 일괄 조회 — 라인이 없으면 findStocks 계약(skus not empty) 위반이므로 호출하지 않는다.
+        // 재고 일괄 조회 — 외부 호출. 라인이 없으면 findStocks 계약(skus not empty) 위반이므로 호출하지 않는다.
         Map<String, StockInfo> stockBySku = requestedBySku.isEmpty()
                 ? Map.of()
                 : salesInventoryClient.findStocks(warehouse.code(), requestedBySku.keySet());
@@ -293,9 +327,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SalesOrderResponse createSalesOrder(SalesOrderCreateRequest request) {
-        // 1. 요청자 정보 조회 — DRAFT는 BRANCH_STAFF·BRANCH_MANAGER만 가능
+        // 1. 요청자 정보 조회 — 외부 호출, 트랜잭션 밖. DRAFT는 BRANCH_STAFF·BRANCH_MANAGER만 가능.
         UserInfo user = requireBranchUser("임시저장은 지점 사용자만 가능합니다.");
 
         List<SalesOrderLineRequest> lines = request.lines() != null ? request.lines() : List.of();
@@ -303,10 +337,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 2. 출고 창고는 요청자 소속에서 도출 — tenancyId(=창고코드). 프론트가 임의 창고를 보낼 수 없게 서버가 결정.
         String fromWarehouseCode = user.tenancyId();
 
-        // 3. 창고 존재·활성 검증 + 창고명 스냅샷 확보 (이력 테이블이므로 DRAFT 생성 시점에 백엔드가 직접 조회해 기록)
+        // 3. 외부 조회 — 창고/부품 스냅샷 확보(모두 트랜잭션 밖). 이력이라 생성 시점에 백엔드가 직접 조회한 값으로 기록.
         WarehouseInfo warehouse = resolveActiveWarehouse(fromWarehouseCode);
-
-        // 4. SKU 존재·활성 검증 + 부품 스냅샷 확보 (프론트가 보낸 값이 아닌, 백엔드가 직접 조회한 값으로 기록)
         Map<String, ItemInfo> itemMap = Map.of();
         if (!lines.isEmpty()) {
             Set<String> skus = lines.stream()
@@ -320,166 +352,178 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             }
         }
 
-        // 5. totalAmount 계산 (백엔드가 조회한 단가 기준)
+        // 4. totalAmount 계산 (백엔드가 조회한 단가 기준)
         long totalAmount = 0L;
         for (SalesOrderLineRequest lineReq : lines) {
             totalAmount += (long) itemMap.get(lineReq.sku()).unitPrice() * lineReq.quantity();
         }
 
-        // 6. soNumber 채번 및 SalesOrder 생성 (창고코드·창고명·totalAmount 스냅샷 포함)
-        String soNumber = generateSoNumber();
-        SalesOrder order = salesOrderMapper.toSalesOrder(
-                soNumber, fromWarehouseCode, warehouse.name(),
-                totalAmount, request.note(), user, OffsetDateTime.now(clock));
-
-        // 7. 라인 추가 (sku·quantity + 부품 스냅샷) — 연관관계로 묶어두면 8.의 save에서 cascade로 함께 저장된다.
-        for (int i = 0; i < lines.size(); i++) {
-            SalesOrderLineRequest lineReq = lines.get(i);
-            ItemInfo item = itemMap.get(lineReq.sku());
-            order.addLine(salesOrderMapper.toSalesOrderLine((long) (i + 1), lineReq, item));
-        }
-
-        // 8. 발주 저장 — cascade=ALL이라 라인도 함께 INSERT된다.
-        salesOrderRepository.save(order);
-
-        return salesOrderMapper.toResponse(order);
+        // 5. [쓰기 tx] 채번 + 발주 저장 — DB 구간만 트랜잭션. (외부 호출은 위에서 이미 끝남)
+        Map<String, ItemInfo> resolvedItems = itemMap;
+        long finalTotal = totalAmount;
+        return writeTx.execute(txStatus -> {
+            String soNumber = generateSoNumber();
+            SalesOrder order = salesOrderMapper.toSalesOrder(
+                    soNumber, fromWarehouseCode, warehouse.name(),
+                    finalTotal, request.note(), user, OffsetDateTime.now(clock));
+            // 라인 추가 (sku·quantity + 부품 스냅샷) — cascade=ALL이라 save에서 라인도 함께 INSERT된다.
+            for (int i = 0; i < lines.size(); i++) {
+                SalesOrderLineRequest lineReq = lines.get(i);
+                ItemInfo item = resolvedItems.get(lineReq.sku());
+                order.addLine(salesOrderMapper.toSalesOrderLine((long) (i + 1), lineReq, item));
+            }
+            salesOrderRepository.save(order);
+            return salesOrderMapper.toResponse(order);
+        });
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SalesOrderResponse updateDraft(String soNumber, SalesOrderCreateRequest request) {
-        // 1. 요청자 — 생성과 동일하게 지점 사용자(BRANCH_*)만
+        // 1. 요청자 — 외부 호출, 트랜잭션 밖. 생성과 동일하게 지점 사용자(BRANCH_*)만.
         UserInfo user = requireBranchUser("임시저장 수정은 지점 사용자만 가능합니다.");
-
-        // 2. 대상 DRAFT 조회 + 소속·상태 검증 (타 지점 DRAFT 수정 차단)
-        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
-                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
-        // Tenancy 위반은 404로 은닉(에러표준 §4) — 상태(422)·권한(403) 오류보다 먼저 검사해
-        // 타 지점 발주의 존재·상태가 새지 않게 한다(예: 422 "현재 상태=REQUESTED"로 존재가 노출되는 것을 차단).
-        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
-        }
-        if (order.getStatus() != Status.DRAFT) {
-            throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 수정할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
-        }
 
         List<SalesOrderLineRequest> reqLines = request.lines() != null ? request.lines() : List.of();
 
-        // 3. 기존 라인 스냅샷 재사용 맵 — 수정되지 않는(기존에 있던) sku는 스냅샷을 새로 조회하지 않는다.
-        //    아래 6.에서 컬렉션을 비우므로, 스냅샷 참조용으로 현재 라인들을 복사해 둔다.
-        List<SalesOrderLine> existing = new ArrayList<>(order.getLines());
-        Map<String, SalesOrderLine> existingBySku = existing.stream()
-                .collect(Collectors.toMap(SalesOrderLine::getSku, l -> l, (a, b) -> a));
+        // 2. [읽기 tx] 대상 DRAFT 조회 + 소속/상태 검증 + 기존 라인 스냅샷 확보 + 신규 sku 도출.
+        //    Tenancy 위반은 404로 은닉(에러표준 §4) — 상태(422)·권한(403)보다 먼저 검사해 타 지점 발주 존재·상태 노출 차단.
+        //    lazy 라인을 tx 안에서 읽어 스냅샷(name/price/unit)을 평범한 값(LineSnapshot)으로 들고 나온다.
+        DraftEditPlan plan = readTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+                throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
+            }
+            if (order.getStatus() != Status.DRAFT) {
+                throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 수정할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
+            }
+            Map<String, LineSnapshot> existingBySku = new HashMap<>();
+            for (SalesOrderLine l : order.getLines()) {
+                existingBySku.putIfAbsent(l.getSku(),
+                        new LineSnapshot(l.getNameSnapshot(), l.getUnitPriceSnapshot(), l.getUnitSnapshot()));
+            }
+            Set<String> newSkus = reqLines.stream()
+                    .map(SalesOrderLineRequest::sku)
+                    .filter(sku -> !existingBySku.containsKey(sku))
+                    .collect(Collectors.toSet());
+            return new DraftEditPlan(existingBySku, newSkus);
+        });
 
-        // 4. 신규 sku만 부품 조회 — 새로 들어온 라인만 존재·활성 검증 + 스냅샷 확보
-        Set<String> newSkus = reqLines.stream()
-                .map(SalesOrderLineRequest::sku)
-                .filter(sku -> !existingBySku.containsKey(sku))
-                .collect(Collectors.toSet());
+        // 3. [트랜잭션 밖] 신규 sku만 부품 조회 — 새로 들어온 라인만 존재·활성 검증 + 스냅샷 확보.
         Map<String, ItemInfo> itemMap = Map.of();
-        if (!newSkus.isEmpty()) {
-            itemMap = salesItemClient.findBySkus(newSkus);
-            for (String sku : newSkus) {
+        if (!plan.newSkus().isEmpty()) {
+            itemMap = salesItemClient.findBySkus(plan.newSkus());
+            for (String sku : plan.newSkus()) {
                 if (!itemMap.containsKey(sku)) throw new ItemNotFoundException(sku);
                 if (!itemMap.get(sku).active()) throw new InvalidSalesOrderException("비활성 부품은 주문할 수 없습니다: sku=" + sku);
             }
         }
 
-        // 5. 라인 재구성 — 기존 sku는 기존 스냅샷 재사용(가격/명/단위), 신규 sku는 조회한 스냅샷 사용.
-        //    totalAmount는 전 라인의 스냅샷 단가 × 수량으로 정확히 재계산한다.
-        List<SalesOrderLine> newLines = new ArrayList<>();
-        long totalAmount = 0L;
-        for (int i = 0; i < reqLines.size(); i++) {
-            SalesOrderLineRequest lineReq = reqLines.get(i);
-            SalesOrderLine prev = existingBySku.get(lineReq.sku());
-            String nameSnapshot;
-            int unitPriceSnapshot;
-            String unitSnapshot;
-            if (prev != null) {
-                nameSnapshot = prev.getNameSnapshot();
-                unitPriceSnapshot = prev.getUnitPriceSnapshot();
-                unitSnapshot = prev.getUnitSnapshot();
-            } else {
-                ItemInfo item = itemMap.get(lineReq.sku());
-                nameSnapshot = item.name();
-                unitPriceSnapshot = item.unitPrice();
-                unitSnapshot = item.unit();
+        // 4. [쓰기 tx] 라인 재구성 + 헤더 갱신 — DB 구간만 트랜잭션.
+        Map<String, ItemInfo> newItems = itemMap;
+        return writeTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            // 재진입 방어 — 읽기 tx 이후 상태가 바뀌었을 수 있어 DRAFT 재확인.
+            if (order.getStatus() != Status.DRAFT) {
+                throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 수정할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
             }
-            newLines.add(salesOrderMapper.toSalesOrderLine(
-                    (long) (i + 1), lineReq.sku(), lineReq.quantity(),
-                    nameSnapshot, unitPriceSnapshot, unitSnapshot));
-            totalAmount += (long) unitPriceSnapshot * lineReq.quantity();
-        }
+            // 라인 재구성 — 기존 sku는 기존 스냅샷 재사용(가격/명/단위), 신규 sku는 조회한 스냅샷 사용.
+            // totalAmount는 전 라인의 스냅샷 단가 × 수량으로 정확히 재계산한다.
+            List<SalesOrderLine> newLines = new ArrayList<>();
+            long totalAmount = 0L;
+            for (int i = 0; i < reqLines.size(); i++) {
+                SalesOrderLineRequest lineReq = reqLines.get(i);
+                LineSnapshot prev = plan.existingBySku().get(lineReq.sku());
+                String nameSnapshot;
+                int unitPriceSnapshot;
+                String unitSnapshot;
+                if (prev != null) {
+                    nameSnapshot = prev.name();
+                    unitPriceSnapshot = prev.unitPrice();
+                    unitSnapshot = prev.unit();
+                } else {
+                    ItemInfo item = newItems.get(lineReq.sku());
+                    nameSnapshot = item.name();
+                    unitPriceSnapshot = item.unitPrice();
+                    unitSnapshot = item.unit();
+                }
+                newLines.add(salesOrderMapper.toSalesOrderLine(
+                        (long) (i + 1), lineReq.sku(), lineReq.quantity(),
+                        nameSnapshot, unitPriceSnapshot, unitSnapshot));
+                totalAmount += (long) unitPriceSnapshot * lineReq.quantity();
+            }
 
-        // 6. 기존 라인 전체 교체
-        // (sales_order_id, line_no) UNIQUE 제약이 있어, 한 flush 안에서 INSERT(신규)가 DELETE(기존)보다 먼저 실행되면
-        // line_no가 겹쳐 충돌한다. 기존 라인을 비우고 먼저 flush해 DELETE를 DB에 반영한 뒤 신규 라인을 추가한다.
-        order.clearLines();
-        salesOrderRepository.flush();
-        newLines.forEach(order::addLine);
+            // 기존 라인 전체 교체 — (sales_order_id, line_no) UNIQUE 제약 때문에 한 flush에서 INSERT가 DELETE보다
+            // 먼저 실행되면 line_no가 겹쳐 충돌한다. 기존 라인을 비우고 먼저 flush해 DELETE를 반영한 뒤 신규 라인 추가.
+            order.clearLines();
+            salesOrderRepository.flush();
+            newLines.forEach(order::addLine);
 
-        // 7. 헤더 갱신(note·totalAmount·draft 행위자) + 라인만 바뀌어도 updatedAt이 갱신되도록 명시적 touch.
-        OffsetDateTime now = OffsetDateTime.now(clock);
-        order.updateDraft(request.note(), totalAmount, user.employeeNumber(), user.name(), now);
-        order.touch(now);
+            // 헤더 갱신(note·totalAmount·draft 행위자) + 라인만 바뀌어도 updatedAt이 갱신되도록 명시적 touch.
+            OffsetDateTime now = OffsetDateTime.now(clock);
+            order.updateDraft(request.note(), totalAmount, user.employeeNumber(), user.name(), now);
+            order.touch(now);
 
-        return salesOrderMapper.toResponse(order);
+            return salesOrderMapper.toResponse(order);
+        });
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SalesOrderResponse submitSalesOrder(String soNumber) {
-        // 1. 요청자 확인
+        // 1. 요청자 확인 — 외부 호출, 트랜잭션 밖.
         UserInfo user = salesUserClient.findCurrentUser()
                 .orElseThrow(UserNotFoundException::new);
 
-        // 2. 대상 조회.
-        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
-                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+        // 2. [읽기 tx] 대상 조회 + tenancy/권한/상태 검증 + 라인 검증 + 조회 대상(sku·창고코드) 확정.
+        //    Tenancy 위반은 404로 은닉(에러표준 §4) — 권한(403)·상태(422)보다 먼저 검사한다.
+        SubmitPlan plan = readTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            if (BRANCH_ROLES.contains(user.role())
+                    && !order.getFromWarehouseCode().equals(user.tenancyId())) {
+                throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
+            }
+            validateRole(user, "BRANCH_MANAGER", "발주 요청 제출은 BRANCH_MANAGER만 가능합니다.");
+            if (order.getStatus() != Status.DRAFT) {
+                throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 제출할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
+            }
+            List<SalesOrderLine> lines = order.getLines();
+            validateRequestedLines(lines);   // 1개 이상, 50개 이하, SKU 중복 없음
+            Set<String> skus = lines.stream().map(SalesOrderLine::getSku).collect(Collectors.toSet());
+            return new SubmitPlan(skus, order.getFromWarehouseCode());
+        });
 
-        // 3. Tenancy 위반은 404로 은닉(에러표준 §4) — 권한(403)·상태(422) 오류보다 먼저 검사한다.
-        //    지점 사용자가 타 지점 발주에 접근하면, 그 발주의 존재·상태를 노출하지 않도록 "없음"과 동일하게 응답한다.
-        //    (HQ 등 비-지점 사용자는 tenancy 대상이 아니므로 건너뛰고 아래 역할 게이트에서 403으로 거른다.)
-        if (BRANCH_ROLES.contains(user.role())
-                && !order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
-        }
-
-        // 4. 제출 권한 — BRANCH_MANAGER만 가능. (자기 지점 발주에 한해 403이 노출된다)
-        validateRole(user, "BRANCH_MANAGER", "발주 요청 제출은 BRANCH_MANAGER만 가능합니다.");
-
-        // 5. 상태 확인 — DRAFT만 제출 가능.
-        if (order.getStatus() != Status.DRAFT) {
-            throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 제출할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
-        }
-
-        // 3. 라인 검증 — 1개 이상, 50개 이하, SKU 중복 없음
-        List<SalesOrderLine> lines = order.getLines();
-        validateRequestedLines(lines);
-
-        // 4. 부품 실시간 조회 — 활성 확인 + 스냅샷 채움
-        Set<String> skus = lines.stream().map(SalesOrderLine::getSku).collect(Collectors.toSet());
-        Map<String, ItemInfo> itemMap = salesItemClient.findBySkus(skus);
-        for (String sku : skus) {
+        // 3. [트랜잭션 밖] 부품 실시간 조회(활성 확인) + 창고 검증 — 외부 호출.
+        Map<String, ItemInfo> itemMap = salesItemClient.findBySkus(plan.skus());
+        for (String sku : plan.skus()) {
             if (!itemMap.containsKey(sku)) throw new ItemNotFoundException(sku);
             if (!itemMap.get(sku).active()) throw new InvalidSalesOrderException("비활성 부품은 주문할 수 없습니다: sku=" + sku);
         }
-        lines.forEach(line -> {
-            ItemInfo item = itemMap.get(line.getSku());
-            line.applySnapshot(item.name(), item.unitPrice(), item.unit());
+        WarehouseInfo warehouse = resolveActiveWarehouse(plan.fromWarehouseCode());
+
+        // 4. [쓰기 tx] 스냅샷 반영 + totalAmount 계산 + 상태 전환 — DB 구간만 트랜잭션.
+        return writeTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            // 재진입 방어 — 읽기 tx 이후 상태가 바뀌었을 수 있어 DRAFT 재확인.
+            if (order.getStatus() != Status.DRAFT) {
+                throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 제출할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
+            }
+            List<SalesOrderLine> lines = order.getLines();
+            lines.forEach(line -> {
+                ItemInfo item = itemMap.get(line.getSku());
+                if (item == null) throw new ItemNotFoundException(line.getSku());   // 읽기 이후 라인 변동 방어
+                line.applySnapshot(item.name(), item.unitPrice(), item.unit());
+            });
+            long totalAmount = lines.stream()
+                    .mapToLong(l -> (long) itemMap.get(l.getSku()).unitPrice() * l.getQuantity())
+                    .sum();
+            order.applySubmitSnapshot(warehouse.name(), totalAmount);
+            order.submit(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
+            return salesOrderMapper.toResponse(order);
         });
-
-        // 5. 창고명 실시간 조회 + totalAmount 계산 후 SalesOrder에 반영
-        WarehouseInfo warehouse = resolveActiveWarehouse(order.getFromWarehouseCode());
-        long totalAmount = lines.stream()
-                .mapToLong(l -> (long) itemMap.get(l.getSku()).unitPrice() * l.getQuantity())
-                .sum();
-        order.applySubmitSnapshot(warehouse.name(), totalAmount);
-
-        // 6. 상태 전환
-        order.submit(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
-
-        return salesOrderMapper.toResponse(order);
     }
 
     // 멱등 저장 키 — 선행 문서 soNumber를 그대로 멱등키로 쓰되(규약 §2.3(a)·§4.1), 같은 soNumber라도
@@ -493,14 +537,16 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SalesOrderResponse approveSalesOrder(String soNumber, SalesOrderApproveRequest request) {
         // 0. 요청자 신원은 토큰에서 결정(컨벤션 §9·§12). 멱등성(§11) — 위험 명령(출고).
         //    멱등키는 선행 문서 soNumber를 서버가 그대로 쓴다(규약 §2.3(a)·§4.1) — 프론트가 UUID를 만들지 않는다.
         //    완료 재요청=원응답 replay, in-flight=409, payload 불일치=422.
         //    fingerprint를 사번(preferred_username)에 묶어 다른 사용자가 같은 키로 남의 응답을 replay하지 못하게 한다.
+        //    ★ 외부 통신(User 조회·Inventory 출고)을 포함하므로 오케스트레이션은 트랜잭션 밖에서 돈다
+        //      (NOT_SUPPORTED — 클래스 readOnly 무력화). DB는 doApprove 안의 짧은 트랜잭션 2개로만 만진다.
         String idempotencyKey = approveIdempotencyKey(soNumber);
-        UserInfo user = salesUserClient.findCurrentUser()
+        UserInfo user = salesUserClient.findCurrentUser()          // 외부 호출 — 트랜잭션 밖
                 .orElseThrow(UserNotFoundException::new);
         String fp = idempotencyService.fingerprint(
                 user.employeeNumber(), "PATCH", "/api/sales-orders/" + soNumber + "/approve", request);
@@ -522,60 +568,59 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 1. 요청자 — 본사 ADMIN·HQ_MANAGER만 승인 가능. (HQ_STAFF·지점 불가)
         validateRole(user, HQ_DECISION_ROLES, "발주 요청 승인은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
 
-        // 2. 대상 조회 + 상태 검증 — REQUESTED만 승인 가능.
-        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
-                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
-        if (order.getStatus() != Status.REQUESTED) {
-            throw new InvalidSalesOrderException(
-                    "REQUESTED 상태인 발주 요청만 승인할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
-        }
+        // 2. [트랜잭션 #1 · 읽기] 대상 조회 + 상태 검증(REQUESTED) + 출고 품목 집계.
+        //    lazy 라인(open-in-view=false)은 세션 안에서만 읽히므로, 외부 호출에 넘길 값(OutboundCommand.Item)을
+        //    여기서 확정해 들고 나온다. 트랜잭션은 이 읽기 동안만 열린다.
+        List<OutboundCommand.Item> outboundItems = readTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            if (order.getStatus() != Status.REQUESTED) {
+                throw new InvalidSalesOrderException(
+                        "REQUESTED 상태인 발주 요청만 승인할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
+            }
+            List<SalesOrderLine> lines = order.getLines();
+            if (lines.isEmpty()) {
+                throw new InvalidSalesOrderException("승인할 발주 요청에 품목이 없습니다: soNumber=" + soNumber);
+            }
+            Map<String, Integer> requiredBySku = new HashMap<>();
+            for (SalesOrderLine line : lines) {
+                requiredBySku.merge(line.getSku(), line.getQuantity(), Integer::sum);
+            }
+            return requiredBySku.entrySet().stream()
+                    .map(e -> new OutboundCommand.Item(e.getKey(), e.getValue()))
+                    .toList();
+        });
 
-        // 3. 출고 창고(toWarehouse) 존재·활성 검증 — 이름도 백엔드가 조회한 값(스냅샷)으로 기록.
+        // 3. [트랜잭션 밖 · 외부 통신] 출고 창고 검증(읽기) + Inventory 출고 차감(쓰기).
+        //    컨벤션: 외부 통신은 트랜잭션 밖 — 외부 I/O 동안 DB 커넥션을 잡지 않는다.
+        //    재고 충분성은 Inventory가 단일 진실원본으로 검증한다(미취급 → 404, 가용 부족 → 422 로 클라이언트가 변환).
         WarehouseInfo toWarehouse = resolveActiveWarehouse(request.toWarehouseCode());
+        salesInventoryClient.requestOutbound(new OutboundCommand(toWarehouse.code(), soNumber, outboundItems));
 
-        // 4. 라인 sku별 필요 수량 집계 (제출 시 sku 중복은 막혀 있으나 방어적으로 합산).
-        List<SalesOrderLine> lines = order.getLines();
-        if (lines.isEmpty()) {
-            throw new InvalidSalesOrderException("승인할 발주 요청에 품목이 없습니다: soNumber=" + soNumber);
-        }
-        Map<String, Integer> requiredBySku = new HashMap<>();
-        for (SalesOrderLine line : lines) {
-            requiredBySku.merge(line.getSku(), line.getQuantity(), Integer::sum);
-        }
-
-        // 5. Inventory 출고 처리(재고 차감) — all-or-nothing. soNumber는 재시도 멱등키.
-        //    재고 충분성은 Inventory가 단일 진실원본으로 검증한다(여기서 선검증하지 않아 타 도메인 호출·결합을 줄임).
-        //    실패 분기는 Inventory 응답을 클라이언트가 예외로 변환: 미취급(행 없음) → 404, 가용 부족 → 422. 예외 시 전체 롤백.
-        //
-        //    ⚠️ 알려진 리스크 (dual-write / 분산 트랜잭션 정합성):
-        //    @Transactional은 로컬(Sales) DB만 롤백하며, 이미 끝난 Inventory 차감은 되돌리지 못한다.
-        //    아래 출고 호출이 성공한 뒤 본 트랜잭션 커밋이 실패하면(낙관적 락 충돌·DB 오류 등)
-        //    "Inventory는 차감됐는데 주문은 REQUESTED로 남는" 불일치가 발생할 수 있다.
-        //    soNumber 멱등키는 재시도 시 중복 차감을 막아줄 뿐, 불일치 자체를 막지는 못한다.
-        //    실연동 시 보상 트랜잭션(출고 취소 호출)·Outbox·정합성 점검 배치 중 하나로 보강 필요.
-        List<OutboundCommand.Item> items = requiredBySku.entrySet().stream()
-                .map(e -> new OutboundCommand.Item(e.getKey(), e.getValue()))
-                .toList();
-        salesInventoryClient.requestOutbound(new OutboundCommand(toWarehouse.code(), soNumber, items));
-
-        // 6. 출고 성공 → SHIPPED 전이 + approved*·shippedAt·toWarehouse 스냅샷 기록.
-        order.approve(toWarehouse.code(), toWarehouse.name(),
-                user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
-
-        // 7. 멱등 레코드 COMPLETED + 응답 저장(같은 트랜잭션 → 상태 전이와 원자적 커밋).
-        SalesOrderResponse response = salesOrderMapper.toResponse(order);
-        idempotencyService.complete(idempotencyKey, 200, response);
-        return response;
+        // 4. [트랜잭션 #2 · 쓰기] 출고 성공 → SHIPPED 전이 + 스냅샷 + 멱등 COMPLETED(상태 전이와 원자적 커밋).
+        //    ⚠️ dual-write: 외부 출고가 끝난 뒤 이 트랜잭션이 실패하면 "Inventory는 차감됐는데 주문은 REQUESTED" 불일치 가능.
+        //       (외부 호출을 트랜잭션 밖으로 뺐어도 saga 특성상 잔존 — 실연동 시 보상/Outbox/정합성 배치로 보강 필요.)
+        //       다만 이 트랜잭션은 외부 I/O를 포함하지 않아 짧고, 커넥션 점유·충돌 창이 최소화된다.
+        return writeTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            order.approve(toWarehouse.code(), toWarehouse.name(),
+                    user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
+            SalesOrderResponse response = salesOrderMapper.toResponse(order);
+            idempotencyService.complete(idempotencyKey, 200, response);
+            return response;
+        });
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SalesOrderResponse deliverSalesOrder(String soNumber) {
         // 0. 요청자 신원은 토큰에서 결정(컨벤션 §9·§12). 멱등성(§11) — 위험 명령(입고).
         //    멱등키는 선행 문서 soNumber를 서버가 그대로 쓴다(규약 §2.3(a)·§4.1) — 프론트가 UUID를 만들지 않는다.
         //    body 없는 명령이라 fingerprint는 caller(사번)+method+path. 사번을 묶어 cross-principal replay를 차단한다.
+        //    ★ approve와 동일하게 외부 통신(User 조회·Inventory 입고)을 포함하므로 트랜잭션 밖에서 오케스트레이션한다.
         String idempotencyKey = deliverIdempotencyKey(soNumber);
-        UserInfo user = salesUserClient.findCurrentUser()
+        UserInfo user = salesUserClient.findCurrentUser()          // 외부 호출 — 트랜잭션 밖
                 .orElseThrow(UserNotFoundException::new);
         String fp = idempotencyService.fingerprint(
                 user.employeeNumber(), "PATCH", "/api/sales-orders/" + soNumber + "/deliver", null);
@@ -596,140 +641,139 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 1. 요청자 — 지점 사용자(BRANCH_*)만 입고 등록 가능.
         validateRole(user, BRANCH_ROLES, "입고 등록은 지점 사용자만 가능합니다.");
 
-        // 2. 대상 조회.
-        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
-                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+        // 2. [트랜잭션 #1 · 읽기] 대상 조회 + tenancy 검증(본인 소속 창고 발주만) + 입고 품목 집계.
+        //    tenancy 위반은 404로 은닉(에러표준 §4). 검증 통과 시 order.fromWarehouseCode == user.tenancyId().
+        List<InboundCommand.Item> inboundItems = readTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+                throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
+            }
+            Map<String, Integer> inboundBySku = new HashMap<>();
+            for (SalesOrderLine line : order.getLines()) {
+                inboundBySku.merge(line.getSku(), line.getQuantity(), Integer::sum);
+            }
+            return inboundBySku.entrySet().stream()
+                    .map(e -> new InboundCommand.Item(e.getKey(), e.getValue()))
+                    .toList();
+        });
 
-        // 3. 본인 소속 창고(=요청 지점)의 발주만 입고 등록 가능 — 타 지점 발주 입고 차단.
-        // Tenancy 위반은 404로 은닉(에러표준 §4).
-        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
-        }
+        // 3. [트랜잭션 밖 · 외부 쓰기] Inventory 지점 입고 처리(수령 지점 창고 재고 +).
+        //    수령 창고 = fromWarehouseCode = user.tenancyId()(2의 검증으로 동치). 외부 I/O 동안 트랜잭션을 열지 않는다.
+        salesInventoryClient.requestInbound(new InboundCommand(user.tenancyId(), soNumber, inboundItems));
 
-        // 4. 라인 sku별 수량 집계 (전량 도착 가정 — 주문 수량 그대로 입고).
-        List<SalesOrderLine> lines = order.getLines();
-        Map<String, Integer> inboundBySku = new HashMap<>();
-        for (SalesOrderLine line : lines) {
-            inboundBySku.merge(line.getSku(), line.getQuantity(), Integer::sum);
-        }
-
-        // 5. Inventory 지점 입고 처리(수령 지점 창고 재고 +) — all-or-nothing. soNumber는 재시도 멱등키.
-        //    출고(approve)와 대칭: 출고는 toWarehouse −, 입고는 fromWarehouse(=수령 지점) +.
-        //    ⚠️ 알려진 리스크 (dual-write): approve와 동일하게 외부 입고 성공 후 본 트랜잭션 커밋이 실패하면
-        //    "지점 재고는 +됐는데 주문은 SHIPPED로 남는" 불일치 가능. 실연동 시 보상·Outbox·정합성 배치로 보강 필요.
-        List<InboundCommand.Item> items = inboundBySku.entrySet().stream()
-                .map(e -> new InboundCommand.Item(e.getKey(), e.getValue()))
-                .toList();
-        salesInventoryClient.requestInbound(new InboundCommand(order.getFromWarehouseCode(), soNumber, items));
-
-        // 6. 입고 성공 → SHIPPED → DELIVERED 전이 + 전 라인 완전 충족 + received* 스냅샷. (상태 검증은 엔티티가 수행)
-        order.deliver(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
-
-        // 7. 멱등 레코드 COMPLETED + 응답 저장(같은 트랜잭션 → 상태 전이와 원자적 커밋).
-        SalesOrderResponse response = salesOrderMapper.toResponse(order);
-        idempotencyService.complete(idempotencyKey, 200, response);
-        return response;
+        // 4. [트랜잭션 #2 · 쓰기] 입고 성공 → SHIPPED → DELIVERED 전이 + 멱등 COMPLETED(상태 전이와 원자적 커밋).
+        //    ⚠️ dual-write: approve와 동일하게 외부 입고 후 이 트랜잭션 실패 시 불일치 가능(보상/Outbox/정합성 배치로 보강 대상).
+        return writeTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            order.deliver(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
+            SalesOrderResponse response = salesOrderMapper.toResponse(order);
+            idempotencyService.complete(idempotencyKey, 200, response);
+            return response;
+        });
     }
 
     @Override
     public HqSalesOrderKpiResponse getHqKpis() {
         // 본사(ADMIN·HQ_*)만 조회 가능. 전 지점 전역 집계.
-        UserInfo user = salesUserClient.findCurrentUser()
+        UserInfo user = salesUserClient.findCurrentUser()   // 외부 호출, 트랜잭션 밖
                 .orElseThrow(UserNotFoundException::new);
         if (!HQ_ROLES.contains(user.role())) {
             throw new ForbiddenRoleException("본사 권한이 필요합니다.");
         }
 
-        long totalActiveCount = salesOrderRepository.countByStatusNotIn(KPI_INACTIVE_STATUSES);
-        long pendingApprovalCount = salesOrderRepository.countByStatus(Status.REQUESTED);
-        return new HqSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount);
+        // [읽기 tx] 집계 카운트만 — 외부 호출 없음.
+        return readTx.execute(txStatus -> {
+            long totalActiveCount = salesOrderRepository.countByStatusNotIn(KPI_INACTIVE_STATUSES);
+            long pendingApprovalCount = salesOrderRepository.countByStatus(Status.REQUESTED);
+            return new HqSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount);
+        });
     }
 
     @Override
     public BranchSalesOrderKpiResponse getBranchKpis() {
         // 지점(BRANCH_*)만 조회 가능 — 자기 소속 창고(tenancyId) 발주만 집계.
-        UserInfo user = requireBranchUser("지점 발주 KPI 조회는 지점 사용자만 가능합니다.");
+        UserInfo user = requireBranchUser("지점 발주 KPI 조회는 지점 사용자만 가능합니다.");   // 외부 호출, 트랜잭션 밖
         String warehouseCode = user.tenancyId();
 
-        long totalActiveCount = salesOrderRepository
-                .countByFromWarehouseCodeAndStatusNotIn(warehouseCode, BRANCH_KPI_INACTIVE_STATUSES);
-        long pendingApprovalCount = salesOrderRepository
-                .countByFromWarehouseCodeAndStatus(warehouseCode, Status.REQUESTED);
-        long pendingArrivalCount = salesOrderRepository
-                .countByFromWarehouseCodeAndStatus(warehouseCode, Status.SHIPPED);
-        return new BranchSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount, pendingArrivalCount);
+        // [읽기 tx] 집계 카운트만 — 외부 호출 없음.
+        return readTx.execute(txStatus -> {
+            long totalActiveCount = salesOrderRepository
+                    .countByFromWarehouseCodeAndStatusNotIn(warehouseCode, BRANCH_KPI_INACTIVE_STATUSES);
+            long pendingApprovalCount = salesOrderRepository
+                    .countByFromWarehouseCodeAndStatus(warehouseCode, Status.REQUESTED);
+            long pendingArrivalCount = salesOrderRepository
+                    .countByFromWarehouseCodeAndStatus(warehouseCode, Status.SHIPPED);
+            return new BranchSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount, pendingArrivalCount);
+        });
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void deleteDraft(String soNumber) {
-        // 1. 요청자 — 지점 사용자(BRANCH_*)만 삭제 가능.
+        // 1. 요청자 — 외부 호출, 트랜잭션 밖. 지점 사용자(BRANCH_*)만 삭제 가능.
         UserInfo user = requireBranchUser("발주 요청 삭제는 지점 사용자만 가능합니다.");
 
-        // 2. 대상 조회.
-        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
-                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
-
-        // 3. 본인 소속 창고의 발주만 — 타 지점 발주 삭제 차단.
-        // Tenancy 위반은 404로 은닉(에러표준 §4).
-        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
-        }
-
-        // 4. DRAFT만 삭제 가능 — 제출 이후 단계는 이력이므로 삭제 금지.
-        if (order.getStatus() != Status.DRAFT) {
-            throw new InvalidSalesOrderException(
-                    "DRAFT 상태인 발주 요청만 삭제할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
-        }
-
-        // 5. 삭제 — cascade=ALL + orphanRemoval로 연관 SalesOrderLine도 함께 삭제된다.
-        salesOrderRepository.delete(order);
+        // 2. [쓰기 tx] 대상 조회 + tenancy/상태 검증 + 삭제 — DB 구간만 트랜잭션.
+        writeTx.executeWithoutResult(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            // 본인 소속 창고의 발주만 — 타 지점 발주 삭제 차단. Tenancy 위반은 404로 은닉(에러표준 §4).
+            if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+                throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
+            }
+            // DRAFT만 삭제 가능 — 제출 이후 단계는 이력이므로 삭제 금지.
+            if (order.getStatus() != Status.DRAFT) {
+                throw new InvalidSalesOrderException(
+                        "DRAFT 상태인 발주 요청만 삭제할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
+            }
+            // cascade=ALL + orphanRemoval로 연관 SalesOrderLine도 함께 삭제된다.
+            salesOrderRepository.delete(order);
+        });
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SalesOrderResponse cancelSalesOrder(String soNumber) {
-        // 1. 요청자 조회.
+        // 1. 요청자 조회 — 외부 호출, 트랜잭션 밖.
         UserInfo user = salesUserClient.findCurrentUser()
                 .orElseThrow(UserNotFoundException::new);
 
-        // 2. 대상 조회.
-        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
-                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
-
-        // 3. Tenancy 위반은 404로 은닉(에러표준 §4) — 권한(403)보다 먼저 검사해 타 지점 발주 존재를 노출하지 않는다.
-        //    (HQ 등 비-지점 사용자는 tenancy 대상이 아니므로 건너뛰고 아래 역할 게이트에서 403으로 거른다.)
-        if (BRANCH_ROLES.contains(user.role())
-                && !order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
-        }
-
-        // 4. 취소 권한 — BRANCH_MANAGER만 가능. (자기 지점 발주에 한해 403이 노출된다)
-        validateRole(user, "BRANCH_MANAGER", "발주 요청 취소는 BRANCH_MANAGER만 가능합니다.");
-
-        // 5. REQUESTED → CANCELED 전이 + canceled* 스냅샷. (상태 검증은 엔티티가 수행)
-        order.cancel(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
-
-        return salesOrderMapper.toResponse(order);
+        // 2. [쓰기 tx] 대상 조회 + tenancy/권한 검증 + 상태 전이 — DB 구간만 트랜잭션.
+        return writeTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            // Tenancy 위반은 404로 은닉(에러표준 §4) — 권한(403)보다 먼저 검사해 타 지점 발주 존재를 노출하지 않는다.
+            if (BRANCH_ROLES.contains(user.role())
+                    && !order.getFromWarehouseCode().equals(user.tenancyId())) {
+                throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
+            }
+            // 취소 권한 — BRANCH_MANAGER만 가능. (자기 지점 발주에 한해 403이 노출된다)
+            validateRole(user, "BRANCH_MANAGER", "발주 요청 취소는 BRANCH_MANAGER만 가능합니다.");
+            // REQUESTED → CANCELED 전이 + canceled* 스냅샷. (상태 검증은 엔티티가 수행)
+            order.cancel(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
+            return salesOrderMapper.toResponse(order);
+        });
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SalesOrderResponse rejectSalesOrder(String soNumber, SalesOrderRejectRequest request) {
-        // 1. 요청자 — 본사 ADMIN·HQ_MANAGER만 거절 가능(승인과 동일 권한). 본사는 전 지점 대상.
+        // 1. 요청자 — 외부 호출, 트랜잭션 밖. 본사 ADMIN·HQ_MANAGER만 거절 가능(승인과 동일 권한).
         UserInfo user = salesUserClient.findCurrentUser()
                 .orElseThrow(UserNotFoundException::new);
         validateRole(user, HQ_DECISION_ROLES, "발주 요청 거절은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
 
-        // 2. 대상 조회.
-        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
-                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
-
-        // 3. REQUESTED → REJECTED 전이 + rejected*·거절 사유(rejectCause·rejectNote) 기록. (상태 검증은 엔티티가 수행)
-        order.reject(user.employeeNumber(), user.name(),
-                request.rejectCause(), request.rejectNote(), OffsetDateTime.now(clock));
-
-        return salesOrderMapper.toResponse(order);
+        // 2. [쓰기 tx] 대상 조회 + 상태 전이 — DB 구간만 트랜잭션.
+        return writeTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            // REQUESTED → REJECTED 전이 + rejected*·거절 사유(rejectCause·rejectNote) 기록. (상태 검증은 엔티티가 수행)
+            order.reject(user.employeeNumber(), user.name(),
+                    request.rejectCause(), request.rejectNote(), OffsetDateTime.now(clock));
+            return salesOrderMapper.toResponse(order);
+        });
     }
 
     // ── 공통 해소 헬퍼 ─────────────────────────────────────────

@@ -42,7 +42,12 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import jakarta.annotation.PostConstruct;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -74,6 +79,20 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private final SalesInventoryClient salesInventoryClient;
     private final IdempotencyService idempotencyService;
     private final SalesOrderMapper salesOrderMapper;
+    private final PlatformTransactionManager txManager;
+
+    // 외부 통신(User·Item·Inventory)은 트랜잭션 밖이어야 한다(컨벤션). approve/deliver는 외부 호출 사이에
+    // DB 구간이 끼므로, 자기호출로 @Transactional 프록시가 무력화되는 것을 피하려 명시적 TransactionTemplate으로
+    // 짧은 트랜잭션을 직접 연다(읽기=readTx, 쓰기=writeTx). @PostConstruct에서 1회 구성.
+    private TransactionTemplate readTx;
+    private TransactionTemplate writeTx;
+
+    @PostConstruct
+    private void initTransactionTemplates() {
+        this.writeTx = new TransactionTemplate(txManager);
+        this.readTx = new TransactionTemplate(txManager);
+        this.readTx.setReadOnly(true);
+    }
 
     private static final int DEFAULT_RANGE_DAYS = 90;
     private static final long MAX_RANGE_DAYS = 365;
@@ -493,14 +512,16 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SalesOrderResponse approveSalesOrder(String soNumber, SalesOrderApproveRequest request) {
         // 0. 요청자 신원은 토큰에서 결정(컨벤션 §9·§12). 멱등성(§11) — 위험 명령(출고).
         //    멱등키는 선행 문서 soNumber를 서버가 그대로 쓴다(규약 §2.3(a)·§4.1) — 프론트가 UUID를 만들지 않는다.
         //    완료 재요청=원응답 replay, in-flight=409, payload 불일치=422.
         //    fingerprint를 사번(preferred_username)에 묶어 다른 사용자가 같은 키로 남의 응답을 replay하지 못하게 한다.
+        //    ★ 외부 통신(User 조회·Inventory 출고)을 포함하므로 오케스트레이션은 트랜잭션 밖에서 돈다
+        //      (NOT_SUPPORTED — 클래스 readOnly 무력화). DB는 doApprove 안의 짧은 트랜잭션 2개로만 만진다.
         String idempotencyKey = approveIdempotencyKey(soNumber);
-        UserInfo user = salesUserClient.findCurrentUser()
+        UserInfo user = salesUserClient.findCurrentUser()          // 외부 호출 — 트랜잭션 밖
                 .orElseThrow(UserNotFoundException::new);
         String fp = idempotencyService.fingerprint(
                 user.employeeNumber(), "PATCH", "/api/sales-orders/" + soNumber + "/approve", request);
@@ -522,60 +543,59 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 1. 요청자 — 본사 ADMIN·HQ_MANAGER만 승인 가능. (HQ_STAFF·지점 불가)
         validateRole(user, HQ_DECISION_ROLES, "발주 요청 승인은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
 
-        // 2. 대상 조회 + 상태 검증 — REQUESTED만 승인 가능.
-        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
-                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
-        if (order.getStatus() != Status.REQUESTED) {
-            throw new InvalidSalesOrderException(
-                    "REQUESTED 상태인 발주 요청만 승인할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
-        }
+        // 2. [트랜잭션 #1 · 읽기] 대상 조회 + 상태 검증(REQUESTED) + 출고 품목 집계.
+        //    lazy 라인(open-in-view=false)은 세션 안에서만 읽히므로, 외부 호출에 넘길 값(OutboundCommand.Item)을
+        //    여기서 확정해 들고 나온다. 트랜잭션은 이 읽기 동안만 열린다.
+        List<OutboundCommand.Item> outboundItems = readTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            if (order.getStatus() != Status.REQUESTED) {
+                throw new InvalidSalesOrderException(
+                        "REQUESTED 상태인 발주 요청만 승인할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
+            }
+            List<SalesOrderLine> lines = order.getLines();
+            if (lines.isEmpty()) {
+                throw new InvalidSalesOrderException("승인할 발주 요청에 품목이 없습니다: soNumber=" + soNumber);
+            }
+            Map<String, Integer> requiredBySku = new HashMap<>();
+            for (SalesOrderLine line : lines) {
+                requiredBySku.merge(line.getSku(), line.getQuantity(), Integer::sum);
+            }
+            return requiredBySku.entrySet().stream()
+                    .map(e -> new OutboundCommand.Item(e.getKey(), e.getValue()))
+                    .toList();
+        });
 
-        // 3. 출고 창고(toWarehouse) 존재·활성 검증 — 이름도 백엔드가 조회한 값(스냅샷)으로 기록.
+        // 3. [트랜잭션 밖 · 외부 통신] 출고 창고 검증(읽기) + Inventory 출고 차감(쓰기).
+        //    컨벤션: 외부 통신은 트랜잭션 밖 — 외부 I/O 동안 DB 커넥션을 잡지 않는다.
+        //    재고 충분성은 Inventory가 단일 진실원본으로 검증한다(미취급 → 404, 가용 부족 → 422 로 클라이언트가 변환).
         WarehouseInfo toWarehouse = resolveActiveWarehouse(request.toWarehouseCode());
+        salesInventoryClient.requestOutbound(new OutboundCommand(toWarehouse.code(), soNumber, outboundItems));
 
-        // 4. 라인 sku별 필요 수량 집계 (제출 시 sku 중복은 막혀 있으나 방어적으로 합산).
-        List<SalesOrderLine> lines = order.getLines();
-        if (lines.isEmpty()) {
-            throw new InvalidSalesOrderException("승인할 발주 요청에 품목이 없습니다: soNumber=" + soNumber);
-        }
-        Map<String, Integer> requiredBySku = new HashMap<>();
-        for (SalesOrderLine line : lines) {
-            requiredBySku.merge(line.getSku(), line.getQuantity(), Integer::sum);
-        }
-
-        // 5. Inventory 출고 처리(재고 차감) — all-or-nothing. soNumber는 재시도 멱등키.
-        //    재고 충분성은 Inventory가 단일 진실원본으로 검증한다(여기서 선검증하지 않아 타 도메인 호출·결합을 줄임).
-        //    실패 분기는 Inventory 응답을 클라이언트가 예외로 변환: 미취급(행 없음) → 404, 가용 부족 → 422. 예외 시 전체 롤백.
-        //
-        //    ⚠️ 알려진 리스크 (dual-write / 분산 트랜잭션 정합성):
-        //    @Transactional은 로컬(Sales) DB만 롤백하며, 이미 끝난 Inventory 차감은 되돌리지 못한다.
-        //    아래 출고 호출이 성공한 뒤 본 트랜잭션 커밋이 실패하면(낙관적 락 충돌·DB 오류 등)
-        //    "Inventory는 차감됐는데 주문은 REQUESTED로 남는" 불일치가 발생할 수 있다.
-        //    soNumber 멱등키는 재시도 시 중복 차감을 막아줄 뿐, 불일치 자체를 막지는 못한다.
-        //    실연동 시 보상 트랜잭션(출고 취소 호출)·Outbox·정합성 점검 배치 중 하나로 보강 필요.
-        List<OutboundCommand.Item> items = requiredBySku.entrySet().stream()
-                .map(e -> new OutboundCommand.Item(e.getKey(), e.getValue()))
-                .toList();
-        salesInventoryClient.requestOutbound(new OutboundCommand(toWarehouse.code(), soNumber, items));
-
-        // 6. 출고 성공 → SHIPPED 전이 + approved*·shippedAt·toWarehouse 스냅샷 기록.
-        order.approve(toWarehouse.code(), toWarehouse.name(),
-                user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
-
-        // 7. 멱등 레코드 COMPLETED + 응답 저장(같은 트랜잭션 → 상태 전이와 원자적 커밋).
-        SalesOrderResponse response = salesOrderMapper.toResponse(order);
-        idempotencyService.complete(idempotencyKey, 200, response);
-        return response;
+        // 4. [트랜잭션 #2 · 쓰기] 출고 성공 → SHIPPED 전이 + 스냅샷 + 멱등 COMPLETED(상태 전이와 원자적 커밋).
+        //    ⚠️ dual-write: 외부 출고가 끝난 뒤 이 트랜잭션이 실패하면 "Inventory는 차감됐는데 주문은 REQUESTED" 불일치 가능.
+        //       (외부 호출을 트랜잭션 밖으로 뺐어도 saga 특성상 잔존 — 실연동 시 보상/Outbox/정합성 배치로 보강 필요.)
+        //       다만 이 트랜잭션은 외부 I/O를 포함하지 않아 짧고, 커넥션 점유·충돌 창이 최소화된다.
+        return writeTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            order.approve(toWarehouse.code(), toWarehouse.name(),
+                    user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
+            SalesOrderResponse response = salesOrderMapper.toResponse(order);
+            idempotencyService.complete(idempotencyKey, 200, response);
+            return response;
+        });
     }
 
     @Override
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SalesOrderResponse deliverSalesOrder(String soNumber) {
         // 0. 요청자 신원은 토큰에서 결정(컨벤션 §9·§12). 멱등성(§11) — 위험 명령(입고).
         //    멱등키는 선행 문서 soNumber를 서버가 그대로 쓴다(규약 §2.3(a)·§4.1) — 프론트가 UUID를 만들지 않는다.
         //    body 없는 명령이라 fingerprint는 caller(사번)+method+path. 사번을 묶어 cross-principal replay를 차단한다.
+        //    ★ approve와 동일하게 외부 통신(User 조회·Inventory 입고)을 포함하므로 트랜잭션 밖에서 오케스트레이션한다.
         String idempotencyKey = deliverIdempotencyKey(soNumber);
-        UserInfo user = salesUserClient.findCurrentUser()
+        UserInfo user = salesUserClient.findCurrentUser()          // 외부 호출 — 트랜잭션 밖
                 .orElseThrow(UserNotFoundException::new);
         String fp = idempotencyService.fingerprint(
                 user.employeeNumber(), "PATCH", "/api/sales-orders/" + soNumber + "/deliver", null);
@@ -596,39 +616,37 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 1. 요청자 — 지점 사용자(BRANCH_*)만 입고 등록 가능.
         validateRole(user, BRANCH_ROLES, "입고 등록은 지점 사용자만 가능합니다.");
 
-        // 2. 대상 조회.
-        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
-                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+        // 2. [트랜잭션 #1 · 읽기] 대상 조회 + tenancy 검증(본인 소속 창고 발주만) + 입고 품목 집계.
+        //    tenancy 위반은 404로 은닉(에러표준 §4). 검증 통과 시 order.fromWarehouseCode == user.tenancyId().
+        List<InboundCommand.Item> inboundItems = readTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+                throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
+            }
+            Map<String, Integer> inboundBySku = new HashMap<>();
+            for (SalesOrderLine line : order.getLines()) {
+                inboundBySku.merge(line.getSku(), line.getQuantity(), Integer::sum);
+            }
+            return inboundBySku.entrySet().stream()
+                    .map(e -> new InboundCommand.Item(e.getKey(), e.getValue()))
+                    .toList();
+        });
 
-        // 3. 본인 소속 창고(=요청 지점)의 발주만 입고 등록 가능 — 타 지점 발주 입고 차단.
-        // Tenancy 위반은 404로 은닉(에러표준 §4).
-        if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-            throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
-        }
+        // 3. [트랜잭션 밖 · 외부 쓰기] Inventory 지점 입고 처리(수령 지점 창고 재고 +).
+        //    수령 창고 = fromWarehouseCode = user.tenancyId()(2의 검증으로 동치). 외부 I/O 동안 트랜잭션을 열지 않는다.
+        salesInventoryClient.requestInbound(new InboundCommand(user.tenancyId(), soNumber, inboundItems));
 
-        // 4. 라인 sku별 수량 집계 (전량 도착 가정 — 주문 수량 그대로 입고).
-        List<SalesOrderLine> lines = order.getLines();
-        Map<String, Integer> inboundBySku = new HashMap<>();
-        for (SalesOrderLine line : lines) {
-            inboundBySku.merge(line.getSku(), line.getQuantity(), Integer::sum);
-        }
-
-        // 5. Inventory 지점 입고 처리(수령 지점 창고 재고 +) — all-or-nothing. soNumber는 재시도 멱등키.
-        //    출고(approve)와 대칭: 출고는 toWarehouse −, 입고는 fromWarehouse(=수령 지점) +.
-        //    ⚠️ 알려진 리스크 (dual-write): approve와 동일하게 외부 입고 성공 후 본 트랜잭션 커밋이 실패하면
-        //    "지점 재고는 +됐는데 주문은 SHIPPED로 남는" 불일치 가능. 실연동 시 보상·Outbox·정합성 배치로 보강 필요.
-        List<InboundCommand.Item> items = inboundBySku.entrySet().stream()
-                .map(e -> new InboundCommand.Item(e.getKey(), e.getValue()))
-                .toList();
-        salesInventoryClient.requestInbound(new InboundCommand(order.getFromWarehouseCode(), soNumber, items));
-
-        // 6. 입고 성공 → SHIPPED → DELIVERED 전이 + 전 라인 완전 충족 + received* 스냅샷. (상태 검증은 엔티티가 수행)
-        order.deliver(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
-
-        // 7. 멱등 레코드 COMPLETED + 응답 저장(같은 트랜잭션 → 상태 전이와 원자적 커밋).
-        SalesOrderResponse response = salesOrderMapper.toResponse(order);
-        idempotencyService.complete(idempotencyKey, 200, response);
-        return response;
+        // 4. [트랜잭션 #2 · 쓰기] 입고 성공 → SHIPPED → DELIVERED 전이 + 멱등 COMPLETED(상태 전이와 원자적 커밋).
+        //    ⚠️ dual-write: approve와 동일하게 외부 입고 후 이 트랜잭션 실패 시 불일치 가능(보상/Outbox/정합성 배치로 보강 대상).
+        return writeTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            order.deliver(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
+            SalesOrderResponse response = salesOrderMapper.toResponse(order);
+            idempotencyService.complete(idempotencyKey, 200, response);
+            return response;
+        });
     }
 
     @Override

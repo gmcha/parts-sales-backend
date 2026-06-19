@@ -65,9 +65,11 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
-@Transactional(readOnly = true)
 @RequiredArgsConstructor
 public class SalesOrderServiceImpl implements SalesOrderService {
+    // 클래스 레벨 @Transactional(readOnly=true)는 제거됨 — 그게 조회 메서드의 외부 호출까지 트랜잭션으로 감쌌다.
+    // 모든 메서드는 외부 통신을 트랜잭션 밖에서 하고, DB 구간만 명시적 read/writeTx로 감싼다(컨벤션: 외부 통신은 tx 밖).
+    // DB 접근이 없는 메서드(getCreateForm·getFormItemStock)는 어떤 tx도 열지 않는다.
 
     private static final int MAX_LINES = 50;
 
@@ -99,14 +101,16 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private record LineSnapshot(String name, int unitPrice, String unit) {}
     private record DraftEditPlan(Map<String, LineSnapshot> existingBySku, Set<String> newSkus) {}
     private record SubmitPlan(Set<String> skus, String fromWarehouseCode) {}
+    private record DetailData(SalesOrder order, List<SalesOrderLine> lines, String fromWarehouseCode) {}
 
     private static final int DEFAULT_RANGE_DAYS = 90;
     private static final long MAX_RANGE_DAYS = 365;
 
     @Override
     public PageResponse<SalesOrderResponse> getSalesOrderList(Pageable pageable) {
-        Page<SalesOrder> page = salesOrderRepository.findAll(pageable);
-        return PageResponse.of(page.map(salesOrderMapper::toResponse));
+        // DB·매핑만 — 외부 호출 없음. 읽기 tx로 감싸 readOnly 최적화 + 일관 스냅샷.
+        return readTx.execute(txStatus ->
+                PageResponse.of(salesOrderRepository.findAll(pageable).map(salesOrderMapper::toResponse)));
     }
 
     @Override
@@ -170,22 +174,23 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         List<Status> statusFilter = isEmpty(cond.statuses()) ? null : cond.statuses();
         List<Status> excludedFilter = isEmpty(excludedStatuses) ? null : excludedStatuses;
 
-        Page<SalesOrder> page = salesOrderRepository.search( // 동적쿼리 제거 (JPQL로 대체)
-                keywordPattern, statusFilter, warehouseCode, excludedFilter,
-                startInclusive, endExclusive, fixedPageable);
-
-        // 4. 라인 집계(itemCount·totalQuantity) — 페이지 soNumber들만 1쿼리로
-        List<String> soNumbers = page.getContent().stream().map(SalesOrder::getSoNumber).toList();
-        Map<String, SalesOrderLineAggregate> aggMap = soNumbers.isEmpty()
-                ? Map.of()
-                : salesOrderLineRepository.aggregateBySoNumbers(soNumbers).stream()
-                        .collect(Collectors.toMap(SalesOrderLineAggregate::getSoNumber, a -> a));
-
-        Page<SalesOrderListResponse> mapped = page.map(o -> {
-            SalesOrderLineAggregate agg = aggMap.get(o.getSoNumber());
-            long itemCount = agg != null ? agg.getItemCount() : 0L;
-            long totalQuantity = agg != null ? agg.getTotalQuantity() : 0L;
-            return salesOrderMapper.toListResponse(o, itemCount, totalQuantity);
+        // 4. [읽기 tx] 페이징 조회 + 라인 집계 — 외부 호출(findCurrentUser)은 위에서 이미 끝남.
+        Page<SalesOrderListResponse> mapped = readTx.execute(txStatus -> {
+            Page<SalesOrder> page = salesOrderRepository.search( // 동적쿼리 제거 (JPQL로 대체)
+                    keywordPattern, statusFilter, warehouseCode, excludedFilter,
+                    startInclusive, endExclusive, fixedPageable);
+            // 라인 집계(itemCount·totalQuantity) — 페이지 soNumber들만 1쿼리로
+            List<String> soNumbers = page.getContent().stream().map(SalesOrder::getSoNumber).toList();
+            Map<String, SalesOrderLineAggregate> aggMap = soNumbers.isEmpty()
+                    ? Map.of()
+                    : salesOrderLineRepository.aggregateBySoNumbers(soNumbers).stream()
+                            .collect(Collectors.toMap(SalesOrderLineAggregate::getSoNumber, a -> a));
+            return page.map(o -> {
+                SalesOrderLineAggregate agg = aggMap.get(o.getSoNumber());
+                long itemCount = agg != null ? agg.getItemCount() : 0L;
+                long totalQuantity = agg != null ? agg.getTotalQuantity() : 0L;
+                return salesOrderMapper.toListResponse(o, itemCount, totalQuantity);
+            });
         });
         return PageResponse.of(mapped);
     }
@@ -228,33 +233,34 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     public SalesOrderDetailResponse getSalesOrderDetail(String soNumber, boolean includeStock) {
         // 상세 조회 — 로그인 사용자면 접근하되, 데이터 범위는 목록(getSalesOrders)과 동일하게 권한별로 제한한다.
         //   본사(ADMIN·HQ_*): 전체 열람 / 지점(BRANCH_*): 자기 소속 창고(tenancyId)의 발주만.
-        UserInfo user = salesUserClient.findCurrentUser()
+        UserInfo user = salesUserClient.findCurrentUser()   // 외부 호출, 트랜잭션 밖
                 .orElseThrow(UserNotFoundException::new);
 
-        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
-                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
-
-        if (BRANCH_ROLES.contains(user.role())) {
-            // 지점은 타 지점 발주를 soNumber만 바꿔 들여다보지 못하도록 자기 창고로 한정.
-            // Tenancy 위반은 403이 아니라 404로 은닉한다(리소스 존재 사실 노출 방지 — 에러표준 §4).
-            // 메시지도 일반 not-found와 동일하게 맞춰 "존재하지만 권한 없음"과 "없음"을 구분 불가능하게 한다.
-            if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
-                throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
+        // [읽기 tx] 대상 조회 + 권한/tenancy 범위 제한 + 라인 materialize(lazy를 tx 안에서 초기화해 들고 나온다).
+        DetailData data = readTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            if (BRANCH_ROLES.contains(user.role())) {
+                // 지점은 타 지점 발주를 soNumber만 바꿔 들여다보지 못하도록 자기 창고로 한정.
+                // Tenancy 위반은 403이 아니라 404로 은닉한다(리소스 존재 사실 노출 방지 — 에러표준 §4).
+                // 메시지도 일반 not-found와 동일하게 맞춰 "존재하지만 권한 없음"과 "없음"을 구분 불가능하게 한다.
+                if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
+                    throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
+                }
+            } else if (!HQ_ROLES.contains(user.role())) {
+                throw new ForbiddenRoleException("발주 요청 상세 조회 권한이 없습니다.");
             }
-        } else if (!HQ_ROLES.contains(user.role())) {
-            throw new ForbiddenRoleException("발주 요청 상세 조회 권한이 없습니다.");
-        }
+            // 연관 라인을 tx 안에서 초기화해 detached 리스트로 들고 나온다(open-in-view=false).
+            List<SalesOrderLine> lines = new ArrayList<>(order.getLines());
+            return new DetailData(order, lines, order.getFromWarehouseCode());
+        });
 
-        // 연관관계로 라인 조회 — 같은 트랜잭션 안에서 LAZY 로딩된다.
-        List<SalesOrderLine> lines = order.getLines();
-
-        // 라인별 재고(current/safety)는 출고 창고 기준으로 Inventory에서 일괄 조회.
-        // includeStock=false면 Inventory를 호출하지 않고 빈 맵을 넘긴다 → 응답 stock은 null.
-        // skus가 비면 findStocks 계약(not empty) 위반이므로, 라인이 없을 땐 호출하지 않는다.
+        // [트랜잭션 밖] 라인별 재고(current/safety)는 출고 창고 기준으로 Inventory에서 일괄 조회 — 외부 호출.
+        // includeStock=false면 호출하지 않고 빈 맵 → 응답 stock은 null. 라인이 비면 findStocks 계약(not empty) 보호.
         Map<String, StockInfo> stockBySku = Map.of();
-        if (includeStock && !lines.isEmpty()) {
-            Set<String> skus = lines.stream().map(SalesOrderLine::getSku).collect(Collectors.toSet());
-            Map<String, StockInfo> fetched = salesInventoryClient.findStocks(order.getFromWarehouseCode(), skus);
+        if (includeStock && !data.lines().isEmpty()) {
+            Set<String> skus = data.lines().stream().map(SalesOrderLine::getSku).collect(Collectors.toSet());
+            Map<String, StockInfo> fetched = salesInventoryClient.findStocks(data.fromWarehouseCode(), skus);
             // 구현체가 부분 맵을 줘도 NPE 없도록 요청한 모든 sku를 0(DEFAULT)으로 정규화.
             Map<String, StockInfo> normalized = new HashMap<>();
             for (String sku : skus) {
@@ -263,29 +269,32 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             stockBySku = normalized;
         }
 
-        return salesOrderMapper.toDetailResponse(order, lines, stockBySku);
+        return salesOrderMapper.toDetailResponse(data.order(), data.lines(), stockBySku);
     }
 
     @Override
     public SalesOrderAvailabilityResponse checkAvailability(String soNumber, String warehouseCode) {
         // 발주 승인 결정 지원용 점검 — 본사 의사결정자(ADMIN·HQ_MANAGER)만. (승인과 동일 권한)
-        UserInfo user = salesUserClient.findCurrentUser()
+        UserInfo user = salesUserClient.findCurrentUser()   // 외부 호출, 트랜잭션 밖
                 .orElseThrow(UserNotFoundException::new);
         validateRole(user, HQ_DECISION_ROLES, "발주 가용성 점검은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
 
-        SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
-                .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+        // [읽기 tx] 대상 조회 + 라인 sku별 요청 수량 집계(lazy 라인을 tx 안에서 읽어 평범한 맵으로 들고 나온다).
+        //   라인 순서 보존(LinkedHashMap), 중복 sku는 방어적으로 합산. 존재 검증을 창고 검증보다 먼저 둔다(원래 순서 유지).
+        Map<String, Integer> requestedBySku = readTx.execute(txStatus -> {
+            SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
+                    .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
+            Map<String, Integer> agg = new LinkedHashMap<>();
+            order.getLines().stream()
+                    .sorted(Comparator.comparing(SalesOrderLine::getLineNo))
+                    .forEach(line -> agg.merge(line.getSku(), line.getQuantity(), Integer::sum));
+            return agg;
+        });
 
-        // 점검 대상 창고 존재·활성 검증 — 없거나 비활성이면 422(SO_WAREHOUSE_NOT_FOUND). 승인 플로우와 동일.
+        // 점검 대상 창고 존재·활성 검증 — 외부 호출(트랜잭션 밖). 없거나 비활성이면 422(SO_WAREHOUSE_NOT_FOUND). 승인 플로우와 동일.
         WarehouseInfo warehouse = resolveActiveWarehouse(warehouseCode);
 
-        // 라인 sku별 요청 수량 집계 — 라인 순서 보존(LinkedHashMap), 중복 sku는 방어적으로 합산.
-        Map<String, Integer> requestedBySku = new LinkedHashMap<>();
-        order.getLines().stream()
-                .sorted(Comparator.comparing(SalesOrderLine::getLineNo))
-                .forEach(line -> requestedBySku.merge(line.getSku(), line.getQuantity(), Integer::sum));
-
-        // 재고 일괄 조회 — 라인이 없으면 findStocks 계약(skus not empty) 위반이므로 호출하지 않는다.
+        // 재고 일괄 조회 — 외부 호출. 라인이 없으면 findStocks 계약(skus not empty) 위반이므로 호출하지 않는다.
         Map<String, StockInfo> stockBySku = requestedBySku.isEmpty()
                 ? Map.of()
                 : salesInventoryClient.findStocks(warehouse.code(), requestedBySku.keySet());
@@ -668,30 +677,36 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     public HqSalesOrderKpiResponse getHqKpis() {
         // 본사(ADMIN·HQ_*)만 조회 가능. 전 지점 전역 집계.
-        UserInfo user = salesUserClient.findCurrentUser()
+        UserInfo user = salesUserClient.findCurrentUser()   // 외부 호출, 트랜잭션 밖
                 .orElseThrow(UserNotFoundException::new);
         if (!HQ_ROLES.contains(user.role())) {
             throw new ForbiddenRoleException("본사 권한이 필요합니다.");
         }
 
-        long totalActiveCount = salesOrderRepository.countByStatusNotIn(KPI_INACTIVE_STATUSES);
-        long pendingApprovalCount = salesOrderRepository.countByStatus(Status.REQUESTED);
-        return new HqSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount);
+        // [읽기 tx] 집계 카운트만 — 외부 호출 없음.
+        return readTx.execute(txStatus -> {
+            long totalActiveCount = salesOrderRepository.countByStatusNotIn(KPI_INACTIVE_STATUSES);
+            long pendingApprovalCount = salesOrderRepository.countByStatus(Status.REQUESTED);
+            return new HqSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount);
+        });
     }
 
     @Override
     public BranchSalesOrderKpiResponse getBranchKpis() {
         // 지점(BRANCH_*)만 조회 가능 — 자기 소속 창고(tenancyId) 발주만 집계.
-        UserInfo user = requireBranchUser("지점 발주 KPI 조회는 지점 사용자만 가능합니다.");
+        UserInfo user = requireBranchUser("지점 발주 KPI 조회는 지점 사용자만 가능합니다.");   // 외부 호출, 트랜잭션 밖
         String warehouseCode = user.tenancyId();
 
-        long totalActiveCount = salesOrderRepository
-                .countByFromWarehouseCodeAndStatusNotIn(warehouseCode, BRANCH_KPI_INACTIVE_STATUSES);
-        long pendingApprovalCount = salesOrderRepository
-                .countByFromWarehouseCodeAndStatus(warehouseCode, Status.REQUESTED);
-        long pendingArrivalCount = salesOrderRepository
-                .countByFromWarehouseCodeAndStatus(warehouseCode, Status.SHIPPED);
-        return new BranchSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount, pendingArrivalCount);
+        // [읽기 tx] 집계 카운트만 — 외부 호출 없음.
+        return readTx.execute(txStatus -> {
+            long totalActiveCount = salesOrderRepository
+                    .countByFromWarehouseCodeAndStatusNotIn(warehouseCode, BRANCH_KPI_INACTIVE_STATUSES);
+            long pendingApprovalCount = salesOrderRepository
+                    .countByFromWarehouseCodeAndStatus(warehouseCode, Status.REQUESTED);
+            long pendingArrivalCount = salesOrderRepository
+                    .countByFromWarehouseCodeAndStatus(warehouseCode, Status.SHIPPED);
+            return new BranchSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount, pendingArrivalCount);
+        });
     }
 
     @Override

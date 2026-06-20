@@ -142,7 +142,7 @@ public class SalesInventoryClientImpl implements SalesInventoryClient {
         }
     }
 
-    // status는 Inventory가 계산해 응답하므로(가용 < 안전 → SHORTAGE) 그대로 받아 쓴다.
+    // status는 Inventory가 계산해 응답하므로(가용 ≤ 0 → NONE, 가용 < 안전 → SHORTAGE, 그 외 NORMAL) 그대로 받아 쓴다.
     private static StockInfo toStockInfo(StockBatchGetResponse.Item i) {
         return new StockInfo(i.sku(), i.currentStock(), i.availableStock(), i.safetyStock(), i.status());
     }

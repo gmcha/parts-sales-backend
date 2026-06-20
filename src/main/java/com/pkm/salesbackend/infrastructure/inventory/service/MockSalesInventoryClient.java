@@ -99,12 +99,19 @@ public class MockSalesInventoryClient implements SalesInventoryClient {
     }
 
     // data.sql 초기 시드는 reserved=0 (available = current). 가용·상태는 Inventory의
-    // generated column 규칙(가용 < 안전재고 → SHORTAGE)을 그대로 계산해 채운다.
+    // generated column 규칙(가용 ≤ 0 → NONE, 가용 < 안전재고 → SHORTAGE, 그 외 NORMAL)을 그대로 계산해 채운다.
     private static StockInfo stockInfo(String sku, int currentStock, int safetyStock) {
         int reserved = 0;
         int availableStock = currentStock - reserved;
-        StockStatus status = availableStock < safetyStock ? StockStatus.SHORTAGE : StockStatus.NORMAL;
+        StockStatus status = status(availableStock, safetyStock);
         return new StockInfo(sku, currentStock, availableStock, safetyStock, status);
+    }
+
+    // Inventory generated column과 동일한 분기: 가용 ≤ 0 → NONE(품절), 가용 < 안전재고 → SHORTAGE, 그 외 NORMAL.
+    private static StockStatus status(int availableStock, int safetyStock) {
+        if (availableStock <= 0) return StockStatus.NONE;
+        if (availableStock < safetyStock) return StockStatus.SHORTAGE;
+        return StockStatus.NORMAL;
     }
 
     @Override

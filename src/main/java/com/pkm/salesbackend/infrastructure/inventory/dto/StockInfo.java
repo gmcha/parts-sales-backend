@@ -8,7 +8,7 @@ package com.pkm.salesbackend.infrastructure.inventory.dto;
  *   <li>{@code currentStock} — 현재고(물리적으로 창고에 있는 수량).</li>
  *   <li>{@code availableStock} — 가용 = 현재고 − 예약. Inventory에 컬럼으로 저장되지 않고 계산되어 응답되는 값.</li>
  *   <li>{@code safetyStock} — 창고별 안전재고.</li>
- *   <li>{@code status} — 가용 &lt; 안전재고면 SHORTAGE, 아니면 NORMAL(Inventory generated column).</li>
+ *   <li>{@code status} — 가용 &le; 0이면 NONE(품절), 0 &lt; 가용 &lt; 안전재고면 SHORTAGE, 그 외 NORMAL(Inventory generated column).</li>
  * </ul>
  */
 public record StockInfo(

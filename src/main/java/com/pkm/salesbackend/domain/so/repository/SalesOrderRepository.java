@@ -15,8 +15,13 @@ import java.util.Optional;
 
 public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
 
-    @Query("SELECT so.soNumber FROM SalesOrder so WHERE so.soNumber LIKE :prefix% ORDER BY so.soNumber DESC LIMIT 1")
-    Optional<String> findLatestSoNumberByPrefix(@Param("prefix") String prefix);
+    /**
+     * soNumber 채번용 시퀀스 다음값. {@code nextval}은 원자적이라 동시 생성에도 유일값을 보장한다
+     * ("최신 번호 읽고 +1" read-then-write의 동시성 중복 버그 제거 — Procurement PO와 동일 방식).
+     * 시퀀스 {@code sales_order_no_seq}는 data.sql(DDL)에서 생성한다.
+     */
+    @Query(value = "SELECT nextval('sales_order_no_seq')", nativeQuery = true)
+    Number nextSoNumberSequence();
 
     Optional<SalesOrder> findBySoNumber(String soNumber);
 

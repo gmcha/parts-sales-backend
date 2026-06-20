@@ -1,4 +1,11 @@
 -- =====================
+-- sales_order 채번 시퀀스
+-- =====================
+-- soNumber 채번용 시퀀스. nextval이 원자적이라 동시 생성에도 유일 번호를 보장한다(Procurement PO와 동일 방식).
+-- 아래 시드가 SO-2026-0001~0004를 차지하므로 5부터 시작해 so_number(UNIQUE) 충돌을 피한다.
+CREATE SEQUENCE IF NOT EXISTS sales_order_no_seq START WITH 5 INCREMENT BY 1;
+
+-- =====================
 -- sales_order
 -- =====================
 INSERT INTO sales_order (so_number, version, from_warehouse_code, from_warehouse_name, to_warehouse_code, to_warehouse_name,

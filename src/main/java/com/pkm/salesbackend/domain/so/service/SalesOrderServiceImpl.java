@@ -856,14 +856,12 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     }
 
     // ── soNumber 채번 ────────────────────────────────────────────
+    // DB 시퀀스(nextval)로 채번한다. nextval은 원자적이라 동시 생성에도 유일한 번호를 보장한다
+    // (기존 "최신 번호 읽고 +1" read-then-write의 동시성 중복 버그 제거 — Procurement PO와 동일 방식).
+    // 포맷은 기존과 동일(SO-{year}-4자리). 롤백 시 소비된 nextval로 번호 갭이 생길 수 있으나 정상(유일성 > 연속성).
     private String generateSoNumber() {
         int year = Year.now(clock).getValue();
-        String prefix = "SO-" + year + "-";
-        return salesOrderRepository.findLatestSoNumberByPrefix(prefix)
-                .map(latest -> {
-                    int seq = Integer.parseInt(latest.substring(prefix.length())) + 1;
-                    return prefix + String.format("%04d", seq);
-                })
-                .orElse(prefix + "0001");
+        long seq = salesOrderRepository.nextSoNumberSequence().longValue();
+        return String.format("SO-%d-%04d", year, seq);
     }
 }

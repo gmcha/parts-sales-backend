@@ -103,6 +103,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private record DraftEditPlan(Map<String, LineSnapshot> existingBySku, Set<String> newSkus) {}
     private record SubmitPlan(Set<String> skus, String fromWarehouseCode) {}
     private record DetailData(SalesOrder order, List<SalesOrderLine> lines, String fromWarehouseCode) {}
+    // 입고 오케스트레이션 값 홀더 — Inventory 입고 커맨드(sku 집계)와 작업 이력 라인(라인별 부품·수량)을 함께 들고 나온다.
+    private record DeliverPlan(List<InboundCommand.Item> inboundItems, List<InboundActivityLine> activityLines) {}
+    private record InboundActivityLine(String sku, String itemName, int quantity) {}
 
     private static final int DEFAULT_RANGE_DAYS = 90;
     private static final long MAX_RANGE_DAYS = 365;
@@ -657,30 +660,35 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 1. 요청자 — 지점 사용자(BRANCH_*)만 입고 등록 가능.
         validateRole(user, BRANCH_ROLES, "입고 등록은 지점 사용자만 가능합니다.");
 
-        // 2. [트랜잭션 #1 · 읽기] 대상 조회 + tenancy 검증(본인 소속 창고 발주만) + 입고 품목 집계.
+        // 2. [트랜잭션 #1 · 읽기] 대상 조회 + tenancy 검증(본인 소속 창고 발주만) + 입고 품목 집계 + 라인 스냅샷.
         //    tenancy 위반은 404로 은닉(에러표준 §4). 검증 통과 시 order.fromWarehouseCode == user.tenancyId().
-        List<InboundCommand.Item> inboundItems = readTx.execute(txStatus -> {
+        //    Inventory 커맨드는 sku로 집계하고, 작업 이력은 라인 단위 1건씩 남길 수 있게 라인 스냅샷도 함께 들고 나온다.
+        DeliverPlan plan = readTx.execute(txStatus -> {
             SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                     .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
             if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
                 throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
             }
             Map<String, Integer> inboundBySku = new HashMap<>();
+            List<InboundActivityLine> activityLines = new ArrayList<>();
             for (SalesOrderLine line : order.getLines()) {
                 inboundBySku.merge(line.getSku(), line.getQuantity(), Integer::sum);
+                // 작업 이력은 라인별로 1건 — 부품 스냅샷(sku·명)과 주문 수량을 lazy 세션 안에서 평범한 값으로 떠낸다.
+                activityLines.add(new InboundActivityLine(line.getSku(), line.getNameSnapshot(), line.getQuantity()));
             }
-            return inboundBySku.entrySet().stream()
+            List<InboundCommand.Item> inboundItems = inboundBySku.entrySet().stream()
                     .map(e -> new InboundCommand.Item(e.getKey(), e.getValue()))
                     .toList();
+            return new DeliverPlan(inboundItems, activityLines);
         });
 
         // 3. [트랜잭션 밖 · 외부 쓰기] Inventory 지점 입고 처리(수령 지점 창고 재고 +).
         //    수령 창고 = fromWarehouseCode = user.tenancyId()(2의 검증으로 동치). 외부 I/O 동안 트랜잭션을 열지 않는다.
-        salesInventoryClient.requestInbound(new InboundCommand(user.tenancyId(), soNumber, inboundItems));
+        salesInventoryClient.requestInbound(new InboundCommand(user.tenancyId(), soNumber, plan.inboundItems()));
 
         // 4. [트랜잭션 #2 · 쓰기] 입고 성공 → SHIPPED → DELIVERED 전이 + 멱등 COMPLETED(상태 전이와 원자적 커밋).
         //    ⚠️ dual-write: approve와 동일하게 외부 입고 후 이 트랜잭션 실패 시 불일치 가능(보상/Outbox/정합성 배치로 보강 대상).
-        return writeTx.execute(txStatus -> {
+        SalesOrderResponse delivered = writeTx.execute(txStatus -> {
             SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                     .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
             order.deliver(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
@@ -688,6 +696,16 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             idempotencyService.complete(idempotencyKey, 200, response);
             return response;
         });
+
+        // 5. 작업 이력 기록(입고 처리) — 커밋 후 트랜잭션 밖, best-effort. 라인 N개면 N번 호출(설계서: 입고는 부품·수량 동반).
+        //    itemId는 Sales 라인에 보관하지 않아 null(설계서상 N) — itemSku·itemName 스냅샷만 검색용으로 넘긴다.
+        //    멱등 replay는 deliverSalesOrder의 early-return으로 여기 도달하지 않아, 실입고 1회당 1세트만 기록된다.
+        for (InboundActivityLine line : plan.activityLines()) {
+            salesActivityClient.recordInbound(
+                    SalesActivityAction.GR_RECEIVE, soNumber,
+                    line.quantity(), null, line.sku(), line.itemName());
+        }
+        return delivered;
     }
 
     @Override

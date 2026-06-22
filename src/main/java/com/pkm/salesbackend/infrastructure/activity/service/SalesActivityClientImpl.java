@@ -32,9 +32,22 @@ public class SalesActivityClientImpl implements SalesActivityClient {
     @Override
     public void record(SalesActivityAction action, String targetCode) {
         // SO 계열은 수량·부품 정보가 없어 action과 대상 문서만 보낸다(나머지 필드는 null → NON_NULL로 미직렬화).
+        send(action, targetCode, new ActivityRecordRequest(
+                action.name(), null, null, null, null, targetCode));
+    }
+
+    @Override
+    public void recordInbound(SalesActivityAction action, String targetCode,
+                              int quantity, Long itemId, String itemSku, String itemName) {
+        // 입고 계열은 수량·부품 정보를 함께 보낸다(설계서: quantity는 입고/출고일 때만 유효·필수). SO 라인 단위 1건.
+        send(action, targetCode, new ActivityRecordRequest(
+                action.name(), quantity, itemId, itemSku, itemName, targetCode));
+    }
+
+    /** 작업 이력 1건 전송 — best-effort로 다운스트림 실패를 삼킨다(WARN 로그). SO/입고 공통 경로. */
+    private void send(SalesActivityAction action, String targetCode, ActivityRecordRequest request) {
         try {
-            activityApiClient.record(new ActivityRecordRequest(
-                    action.name(), null, null, null, null, targetCode));
+            activityApiClient.record(request);
         } catch (RestClientResponseException e) {
             // 다운스트림 4xx/5xx 거절 — 상태코드 중심으로 남기고 응답 바디는 앞부분 스니펫만 남긴다.
             // 원문 전체엔 내부 오류 상세·식별자가 섞일 수 있어 운영 로그 노출을 피한다. best-effort라 본 작업엔 영향 없음.

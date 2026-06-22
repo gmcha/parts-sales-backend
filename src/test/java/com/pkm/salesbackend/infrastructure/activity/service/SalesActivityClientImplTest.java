@@ -39,6 +39,37 @@ class SalesActivityClientImplTest {
     }
 
     @Test
+    void inbound_sends_quantity_and_item_fields() {
+        List<ActivityRecordRequest> captured = new ArrayList<>();
+        ActivityApiClient fake = captured::add;
+        SalesActivityClientImpl client = new SalesActivityClientImpl(fake);
+
+        // 입고는 라인 단위 1건 — 수량·부품 스냅샷을 함께 보낸다(itemId는 미보관이라 null).
+        client.recordInbound(SalesActivityAction.GR_RECEIVE, "SO-2026-0123",
+                21, null, "ENG-OIL-5W30-1L", "엔진오일 5W-30 1L");
+
+        assertThat(captured).hasSize(1);
+        ActivityRecordRequest sent = captured.get(0);
+        assertThat(sent.action()).isEqualTo("GR_RECEIVE");
+        assertThat(sent.targetCode()).isEqualTo("SO-2026-0123");
+        assertThat(sent.quantity()).isEqualTo(21);
+        assertThat(sent.itemSku()).isEqualTo("ENG-OIL-5W30-1L");
+        assertThat(sent.itemName()).isEqualTo("엔진오일 5W-30 1L");
+        assertThat(sent.itemId()).isNull();
+    }
+
+    @Test
+    void inbound_swallows_downstream_failure_best_effort() {
+        ActivityApiClient failing = req -> { throw new RestClientException("boom"); };
+        SalesActivityClientImpl client = new SalesActivityClientImpl(failing);
+
+        // 입고 기록 실패도 본 작업(입고 처리)을 깨면 안 된다.
+        assertThatCode(() -> client.recordInbound(
+                SalesActivityAction.GR_RECEIVE, "SO-2026-0001", 5, null, "SKU-1", "부품1"))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
     void swallows_downstream_failure_best_effort() {
         ActivityApiClient failing = req -> { throw new RestClientException("boom"); };
         SalesActivityClientImpl client = new SalesActivityClientImpl(failing);

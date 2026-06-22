@@ -19,4 +19,11 @@ public class MockSalesActivityClient implements SalesActivityClient {
     public void record(SalesActivityAction action, String targetCode) {
         log.info("[mock-activity] 작업 이력 기록 생략: action={}, targetCode={}", action, targetCode);
     }
+
+    @Override
+    public void recordInbound(SalesActivityAction action, String targetCode,
+                              int quantity, Long itemId, String itemSku, String itemName) {
+        log.info("[mock-activity] 작업 이력 기록 생략: action={}, targetCode={}, quantity={}, itemSku={}",
+                action, targetCode, quantity, itemSku);
+    }
 }

@@ -20,4 +20,18 @@ public interface SalesOrderLineRepository extends JpaRepository<SalesOrderLine, 
             GROUP BY l.salesOrder.soNumber
             """)
     List<SalesOrderLineAggregate> aggregateBySoNumbers(@Param("soNumbers") Collection<String> soNumbers);
+
+    /**
+     * 여러 발주의 라인을 (soNumber, lineNo) 순으로 조회 — 대시보드 할 일 카드 요약용.
+     * 호출 측에서 soNumber별로 폴딩해 첫 부품명(첫 행)·라인 수·총수량을 만든다.
+     */
+    @Query("""
+            SELECT l.salesOrder.soNumber AS soNumber,
+                   l.nameSnapshot AS nameSnapshot,
+                   l.quantity AS quantity
+            FROM SalesOrderLine l
+            WHERE l.salesOrder.soNumber IN :soNumbers
+            ORDER BY l.salesOrder.soNumber, l.lineNo
+            """)
+    List<SalesOrderLineSummaryView> findSummaryViews(@Param("soNumbers") Collection<String> soNumbers);
 }

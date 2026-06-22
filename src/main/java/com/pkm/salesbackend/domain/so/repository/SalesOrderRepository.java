@@ -38,6 +38,13 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
     long countByFromWarehouseCodeAndStatusNotIn(String fromWarehouseCode, Collection<Status> statuses);
 
     /**
+     * 특정 창고의 특정 상태 발주 목록. 정렬·건수 제한은 Pageable로 받는다.
+     * (지점 대시보드 할 일: 승인 대기=REQUESTED, 도착 미확인=SHIPPED를 대기 오래된 순으로 상위 N건)
+     */
+    List<SalesOrder> findByFromWarehouseCodeAndStatus(
+            String fromWarehouseCode, Status status, Pageable pageable);
+
+    /**
      * 발주 요청 목록 검색.
      *
      * <p>선택 조건은 "파라미터가 null이면 그 조건을 무시"하는 방식으로 처리한다

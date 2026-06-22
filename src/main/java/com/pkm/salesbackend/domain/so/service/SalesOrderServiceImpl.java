@@ -28,7 +28,6 @@ import com.pkm.salesbackend.domain.so.exception.InvalidRequestException;
 import com.pkm.salesbackend.domain.so.exception.InvalidSalesOrderException;
 import com.pkm.salesbackend.domain.so.exception.ItemNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.SalesOrderNotFoundException;
-import com.pkm.salesbackend.domain.so.exception.UserNotFoundException;
 import com.pkm.salesbackend.domain.so.exception.WarehouseNotFoundException;
 import com.pkm.salesbackend.infrastructure.inventory.dto.InboundCommand;
 import com.pkm.salesbackend.infrastructure.inventory.dto.OutboundCommand;
@@ -76,7 +75,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private final Clock clock;
     private final SalesOrderRepository salesOrderRepository;
     private final SalesOrderLineRepository salesOrderLineRepository;
-    private final SalesUserClient salesUserClient;
+    private final SalesUserGuard userGuard;
     private final SalesItemClient salesItemClient;
     private final SalesInventoryClient salesInventoryClient;
     private final SalesActivityClient salesActivityClient;
@@ -131,15 +130,14 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         }
 
         // 1. 요청자 권한 → 조회 범위 결정 (지점은 자기 창고 강제, 본사는 전체 + 선택적 지점 필터)
-        UserInfo user = salesUserClient.findCurrentUser()
-                .orElseThrow(UserNotFoundException::new);
+        UserInfo user = userGuard.currentUser();
         String forcedWarehouseCode = null;
         String branchCodeFilter = null;
         List<Status> excludedStatuses;
-        if (HQ_ROLES.contains(user.role())) {
+        if (userGuard.isHq(user)) {
             branchCodeFilter = cond.branchCode();            // 본사(ADMIN·HQ_*) — 전체 조회 + 선택적 지점 필터
             excludedStatuses = HQ_HIDDEN_STATUSES;           // 본사는 DRAFT(지점 임시저장)·CANCELED를 볼 수 없음
-        } else if (BRANCH_ROLES.contains(user.role())) {
+        } else if (userGuard.isBranch(user)) {
             forcedWarehouseCode = user.tenancyId();          // 지점 — 자기 창고로 강제, 파라미터 branchCode 무시
             excludedStatuses = List.of();
         } else {
@@ -202,7 +200,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     public SalesOrderFormResponse getCreateForm() {
         // 발주 등록 폼 진입 — 요청자(지점 사용자)의 소속 창고를 서버가 결정해 미리 채운다 (생성과 동일 권한).
-        UserInfo user = requireBranchUser("발주 요청 등록은 지점 사용자만 가능합니다.");
+        UserInfo user = userGuard.requireBranchUser("발주 요청 등록은 지점 사용자만 가능합니다.");
         WarehouseInfo warehouse = resolveActiveWarehouse(user.tenancyId());
 
         return new SalesOrderFormResponse(warehouse.code(), warehouse.name());
@@ -211,7 +209,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     public OrderItemStockResponse getFormItemStock(String sku, String warehouseCode) {
         // 발주 폼 아이템 선택 — 지점 사용자(BRANCH_*)만, 본인 소속 창고 재고만 조회한다.
-        UserInfo user = requireBranchUser("발주 아이템 조회는 지점 사용자만 가능합니다.");
+        UserInfo user = userGuard.requireBranchUser("발주 아이템 조회는 지점 사용자만 가능합니다.");
 
         // 본인 소속 창고(tenancyId=창고코드) 외의 재고는 조회 불가. 프론트가 임의 창고를 넘기지 못하게 서버가 강제.
         // 비교 수신자는 항상 non-null인 warehouseCode(필수 @RequestParam) — tenancyId가 null이어도
@@ -237,21 +235,20 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     public SalesOrderDetailResponse getSalesOrderDetail(String soNumber, boolean includeStock) {
         // 상세 조회 — 로그인 사용자면 접근하되, 데이터 범위는 목록(getSalesOrders)과 동일하게 권한별로 제한한다.
         //   본사(ADMIN·HQ_*): 전체 열람 / 지점(BRANCH_*): 자기 소속 창고(tenancyId)의 발주만.
-        UserInfo user = salesUserClient.findCurrentUser()   // 외부 호출, 트랜잭션 밖
-                .orElseThrow(UserNotFoundException::new);
+        UserInfo user = userGuard.currentUser();   // 외부 호출, 트랜잭션 밖
 
         // [읽기 tx] 대상 조회 + 권한/tenancy 범위 제한 + 라인 materialize(lazy를 tx 안에서 초기화해 들고 나온다).
         DetailData data = readTx.execute(txStatus -> {
             SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                     .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
-            if (BRANCH_ROLES.contains(user.role())) {
+            if (userGuard.isBranch(user)) {
                 // 지점은 타 지점 발주를 soNumber만 바꿔 들여다보지 못하도록 자기 창고로 한정.
                 // Tenancy 위반은 403이 아니라 404로 은닉한다(리소스 존재 사실 노출 방지 — 에러표준 §4).
                 // 메시지도 일반 not-found와 동일하게 맞춰 "존재하지만 권한 없음"과 "없음"을 구분 불가능하게 한다.
                 if (!order.getFromWarehouseCode().equals(user.tenancyId())) {
                     throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
                 }
-            } else if (!HQ_ROLES.contains(user.role())) {
+            } else if (!userGuard.isHq(user)) {
                 throw new ForbiddenRoleException("발주 요청 상세 조회 권한이 없습니다.");
             }
             // 연관 라인을 tx 안에서 초기화해 detached 리스트로 들고 나온다(open-in-view=false).
@@ -279,9 +276,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     public SalesOrderAvailabilityResponse checkAvailability(String soNumber, String warehouseCode) {
         // 발주 승인 결정 지원용 점검 — 본사 의사결정자(ADMIN·HQ_MANAGER)만. (승인과 동일 권한)
-        UserInfo user = salesUserClient.findCurrentUser()   // 외부 호출, 트랜잭션 밖
-                .orElseThrow(UserNotFoundException::new);
-        validateRole(user, HQ_DECISION_ROLES, "발주 가용성 점검은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
+        UserInfo user = userGuard.currentUser();   // 외부 호출, 트랜잭션 밖
+        userGuard.requireDecision(user, "발주 가용성 점검은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
 
         // [읽기 tx] 대상 조회 + 라인 sku별 요청 수량 집계(lazy 라인을 tx 안에서 읽어 평범한 맵으로 들고 나온다).
         //   라인 순서 보존(LinkedHashMap), 중복 sku는 방어적으로 합산. 존재 검증을 창고 검증보다 먼저 둔다(원래 순서 유지).
@@ -334,12 +330,14 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SalesOrderResponse createSalesOrder(SalesOrderCreateRequest request) {
         // 1. 요청자 정보 조회 — 외부 호출, 트랜잭션 밖. DRAFT는 BRANCH_STAFF·BRANCH_MANAGER만 가능.
-        UserInfo user = requireBranchUser("임시저장은 지점 사용자만 가능합니다.");
+        UserInfo user = userGuard.requireBranchUser("임시저장은 지점 사용자만 가능합니다.");
 
         List<SalesOrderLineRequest> lines = request.lines() != null ? request.lines() : List.of();
 
         // 2. 출고 창고는 요청자 소속에서 도출 — tenancyId(=창고코드). 프론트가 임의 창고를 보낼 수 없게 서버가 결정.
-        String fromWarehouseCode = user.tenancyId();
+        //    소속 창고가 없으면(null/blank) 외부(Inventory)로 null이 새지 않게 4xx로 차단.
+        String fromWarehouseCode = userGuard.requireBranchWarehouse(
+                user, "소속 지점(창고)이 없는 사용자는 발주를 등록할 수 없습니다.");
 
         // 3. 외부 조회 — 창고/부품 스냅샷 확보(모두 트랜잭션 밖). 이력이라 생성 시점에 백엔드가 직접 조회한 값으로 기록.
         WarehouseInfo warehouse = resolveActiveWarehouse(fromWarehouseCode);
@@ -389,7 +387,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SalesOrderResponse updateDraft(String soNumber, SalesOrderCreateRequest request) {
         // 1. 요청자 — 외부 호출, 트랜잭션 밖. 생성과 동일하게 지점 사용자(BRANCH_*)만.
-        UserInfo user = requireBranchUser("임시저장 수정은 지점 사용자만 가능합니다.");
+        UserInfo user = userGuard.requireBranchUser("임시저장 수정은 지점 사용자만 가능합니다.");
 
         List<SalesOrderLineRequest> reqLines = request.lines() != null ? request.lines() : List.of();
 
@@ -485,19 +483,18 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SalesOrderResponse submitSalesOrder(String soNumber) {
         // 1. 요청자 확인 — 외부 호출, 트랜잭션 밖.
-        UserInfo user = salesUserClient.findCurrentUser()
-                .orElseThrow(UserNotFoundException::new);
+        UserInfo user = userGuard.currentUser();
 
         // 2. [읽기 tx] 대상 조회 + tenancy/권한/상태 검증 + 라인 검증 + 조회 대상(sku·창고코드) 확정.
         //    Tenancy 위반은 404로 은닉(에러표준 §4) — 권한(403)·상태(422)보다 먼저 검사한다.
         SubmitPlan plan = readTx.execute(txStatus -> {
             SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                     .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
-            if (BRANCH_ROLES.contains(user.role())
+            if (userGuard.isBranch(user)
                     && !order.getFromWarehouseCode().equals(user.tenancyId())) {
                 throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
             }
-            validateRole(user, "BRANCH_MANAGER", "발주 요청 제출은 BRANCH_MANAGER만 가능합니다.");
+            userGuard.requireRole(user, "BRANCH_MANAGER", "발주 요청 제출은 BRANCH_MANAGER만 가능합니다.");
             if (order.getStatus() != Status.DRAFT) {
                 throw new InvalidSalesOrderException("DRAFT 상태인 발주 요청만 제출할 수 있습니다: soNumber=" + soNumber + ", 현재 상태=" + order.getStatus());
             }
@@ -562,8 +559,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         //    ★ 외부 통신(User 조회·Inventory 출고)을 포함하므로 오케스트레이션은 트랜잭션 밖에서 돈다
         //      (NOT_SUPPORTED — 클래스 readOnly 무력화). DB는 doApprove 안의 짧은 트랜잭션 2개로만 만진다.
         String idempotencyKey = approveIdempotencyKey(soNumber);
-        UserInfo user = salesUserClient.findCurrentUser()          // 외부 호출 — 트랜잭션 밖
-                .orElseThrow(UserNotFoundException::new);
+        UserInfo user = userGuard.currentUser();          // 외부 호출 — 트랜잭션 밖
         String fp = idempotencyService.fingerprint(
                 user.employeeNumber(), "PATCH", "/api/sales-orders/" + soNumber + "/approve", request);
         Optional<SalesOrderResponse> replay =
@@ -585,7 +581,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private SalesOrderResponse doApprove(UserInfo user, String soNumber,
                                          SalesOrderApproveRequest request, String idempotencyKey) {
         // 1. 요청자 — 본사 ADMIN·HQ_MANAGER만 승인 가능. (HQ_STAFF·지점 불가)
-        validateRole(user, HQ_DECISION_ROLES, "발주 요청 승인은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
+        userGuard.requireDecision(user, "발주 요청 승인은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
 
         // 2. [트랜잭션 #1 · 읽기] 대상 조회 + 상태 검증(REQUESTED) + 출고 품목 집계.
         //    lazy 라인(open-in-view=false)은 세션 안에서만 읽히므로, 외부 호출에 넘길 값(OutboundCommand.Item)을
@@ -639,8 +635,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         //    body 없는 명령이라 fingerprint는 caller(사번)+method+path. 사번을 묶어 cross-principal replay를 차단한다.
         //    ★ approve와 동일하게 외부 통신(User 조회·Inventory 입고)을 포함하므로 트랜잭션 밖에서 오케스트레이션한다.
         String idempotencyKey = deliverIdempotencyKey(soNumber);
-        UserInfo user = salesUserClient.findCurrentUser()          // 외부 호출 — 트랜잭션 밖
-                .orElseThrow(UserNotFoundException::new);
+        UserInfo user = userGuard.currentUser();          // 외부 호출 — 트랜잭션 밖
         String fp = idempotencyService.fingerprint(
                 user.employeeNumber(), "PATCH", "/api/sales-orders/" + soNumber + "/deliver", null);
         Optional<SalesOrderResponse> replay =
@@ -658,7 +653,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
     private SalesOrderResponse doDeliver(UserInfo user, String soNumber, String idempotencyKey) {
         // 1. 요청자 — 지점 사용자(BRANCH_*)만 입고 등록 가능.
-        validateRole(user, BRANCH_ROLES, "입고 등록은 지점 사용자만 가능합니다.");
+        userGuard.requireBranch(user, "입고 등록은 지점 사용자만 가능합니다.");
 
         // 2. [트랜잭션 #1 · 읽기] 대상 조회 + tenancy 검증(본인 소속 창고 발주만) + 입고 품목 집계 + 라인 스냅샷.
         //    tenancy 위반은 404로 은닉(에러표준 §4). 검증 통과 시 order.fromWarehouseCode == user.tenancyId().
@@ -711,9 +706,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     public HqSalesOrderKpiResponse getHqKpis() {
         // 본사(ADMIN·HQ_*)만 조회 가능. 전 지점 전역 집계.
-        UserInfo user = salesUserClient.findCurrentUser()   // 외부 호출, 트랜잭션 밖
-                .orElseThrow(UserNotFoundException::new);
-        if (!HQ_ROLES.contains(user.role())) {
+        UserInfo user = userGuard.currentUser();   // 외부 호출, 트랜잭션 밖
+        if (!userGuard.isHq(user)) {
             throw new ForbiddenRoleException("본사 권한이 필요합니다.");
         }
 
@@ -728,8 +722,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Override
     public BranchSalesOrderKpiResponse getBranchKpis() {
         // 지점(BRANCH_*)만 조회 가능 — 자기 소속 창고(tenancyId) 발주만 집계.
-        UserInfo user = requireBranchUser("지점 발주 KPI 조회는 지점 사용자만 가능합니다.");   // 외부 호출, 트랜잭션 밖
-        String warehouseCode = user.tenancyId();
+        UserInfo user = userGuard.requireBranchUser("지점 발주 KPI 조회는 지점 사용자만 가능합니다.");   // 외부 호출, 트랜잭션 밖
+        // 소속 창고가 없으면(tenancyId null/blank) 빈 결과(0건)로 위장되지 않게 4xx로 차단.
+        String warehouseCode = userGuard.requireBranchWarehouse(
+                user, "소속 지점(창고)이 없는 사용자는 지점 발주 KPI를 조회할 수 없습니다.");
 
         // [읽기 tx] 집계 카운트만 — 외부 호출 없음.
         return readTx.execute(txStatus -> {
@@ -747,7 +743,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void deleteDraft(String soNumber) {
         // 1. 요청자 — 외부 호출, 트랜잭션 밖. 지점 사용자(BRANCH_*)만 삭제 가능.
-        UserInfo user = requireBranchUser("발주 요청 삭제는 지점 사용자만 가능합니다.");
+        UserInfo user = userGuard.requireBranchUser("발주 요청 삭제는 지점 사용자만 가능합니다.");
 
         // 2. [쓰기 tx] 대상 조회 + tenancy/상태 검증 + 삭제 — DB 구간만 트랜잭션.
         writeTx.executeWithoutResult(txStatus -> {
@@ -771,20 +767,19 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SalesOrderResponse cancelSalesOrder(String soNumber) {
         // 1. 요청자 조회 — 외부 호출, 트랜잭션 밖.
-        UserInfo user = salesUserClient.findCurrentUser()
-                .orElseThrow(UserNotFoundException::new);
+        UserInfo user = userGuard.currentUser();
 
         // 2. [쓰기 tx] 대상 조회 + tenancy/권한 검증 + 상태 전이 — DB 구간만 트랜잭션.
         SalesOrderResponse canceled = writeTx.execute(txStatus -> {
             SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                     .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
             // Tenancy 위반은 404로 은닉(에러표준 §4) — 권한(403)보다 먼저 검사해 타 지점 발주 존재를 노출하지 않는다.
-            if (BRANCH_ROLES.contains(user.role())
+            if (userGuard.isBranch(user)
                     && !order.getFromWarehouseCode().equals(user.tenancyId())) {
                 throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
             }
             // 취소 권한 — BRANCH_MANAGER만 가능. (자기 지점 발주에 한해 403이 노출된다)
-            validateRole(user, "BRANCH_MANAGER", "발주 요청 취소는 BRANCH_MANAGER만 가능합니다.");
+            userGuard.requireRole(user, "BRANCH_MANAGER", "발주 요청 취소는 BRANCH_MANAGER만 가능합니다.");
             // REQUESTED → CANCELED 전이 + canceled* 스냅샷. (상태 검증은 엔티티가 수행)
             order.cancel(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
             return salesOrderMapper.toResponse(order);
@@ -799,9 +794,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public SalesOrderResponse rejectSalesOrder(String soNumber, SalesOrderRejectRequest request) {
         // 1. 요청자 — 외부 호출, 트랜잭션 밖. 본사 ADMIN·HQ_MANAGER만 거절 가능(승인과 동일 권한).
-        UserInfo user = salesUserClient.findCurrentUser()
-                .orElseThrow(UserNotFoundException::new);
-        validateRole(user, HQ_DECISION_ROLES, "발주 요청 거절은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
+        UserInfo user = userGuard.currentUser();
+        userGuard.requireDecision(user, "발주 요청 거절은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
 
         // 2. [쓰기 tx] 대상 조회 + 상태 전이 — DB 구간만 트랜잭션.
         SalesOrderResponse rejected = writeTx.execute(txStatus -> {
@@ -818,25 +812,14 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         return rejected;
     }
 
-    // ── 공통 해소 헬퍼 ─────────────────────────────────────────
-    private static final Set<String> BRANCH_ROLES = Set.of("BRANCH_STAFF", "BRANCH_MANAGER");
-    private static final Set<String> HQ_ROLES = Set.of("ADMIN", "HQ_MANAGER", "HQ_STAFF");
-    // 본사 의사결정(승인/거절) 권한 — REQUESTED를 SHIPPED 또는 REJECTED로 전이.
-    private static final Set<String> HQ_DECISION_ROLES = Set.of("ADMIN", "HQ_MANAGER");
+    // ── 집계 제외 상태·페이지 크기 화이트리스트 ─────────────────
+    // 역할 상수·검증과 현재 사용자 해소는 SalesUserGuard로 일원화됨(null-safe).
     // 본사 KPI 활성 발주 집계에서 제외할 상태.
     private static final List<Status> KPI_INACTIVE_STATUSES = List.of(Status.DRAFT, Status.CANCELED, Status.REJECTED);
     // 지점 KPI 전체 발주 집계에서 제외할 상태 (본사와 달리 DRAFT는 포함).
     private static final List<Status> BRANCH_KPI_INACTIVE_STATUSES = List.of(Status.CANCELED, Status.REJECTED);
     private static final List<Status> HQ_HIDDEN_STATUSES = List.of(Status.DRAFT, Status.CANCELED);
     private static final Set<Integer> ALLOWED_PAGE_SIZES = Set.of(10, 20, 50);
-
-    /** 요청자를 조회하고 지점 사용자 권한을 검증한다. forbiddenMessage는 호출 맥락별로 전달. */
-    private UserInfo requireBranchUser(String forbiddenMessage) {
-        UserInfo user = salesUserClient.findCurrentUser()
-                .orElseThrow(UserNotFoundException::new);
-        validateRole(user, BRANCH_ROLES, forbiddenMessage);
-        return user;
-    }
 
     // ── 검색 조건 헬퍼 ─────────────────────────────────────────
     private static boolean isEmpty(List<?> list) {
@@ -865,19 +848,6 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         return salesInventoryClient.findWarehouseByCode(warehouseCode)
                 .filter(WarehouseInfo::active)
                 .orElseThrow(() -> new WarehouseNotFoundException(warehouseCode));
-    }
-
-    // ── 역할 검증 ──────────────────────────────────────────────
-    private void validateRole(UserInfo user, String requiredRole, String message) {
-        if (!requiredRole.equals(user.role())) {
-            throw new ForbiddenRoleException(message);
-        }
-    }
-
-    private void validateRole(UserInfo user, Set<String> allowedRoles, String message) {
-        if (!allowedRoles.contains(user.role())) {
-            throw new ForbiddenRoleException(message);
-        }
     }
 
     // ── REQUESTED 전용 비즈니스 규칙 검증 ───────────────────────

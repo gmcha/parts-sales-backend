@@ -68,10 +68,16 @@ public class BranchDashboardServiceImpl implements BranchDashboardService {
         // 1. 요청자 — 외부 호출(트랜잭션 밖). 지점 사용자(BRANCH_*)만, 자기 소속 창고로 한정.
         UserInfo user = salesUserClient.findCurrentUser()
                 .orElseThrow(UserNotFoundException::new);
-        if (!BRANCH_ROLES.contains(user.role())) {
+        // 외부 User 응답에 nullability 계약이 없어 role/tenancyId가 null로 전파될 수 있다.
+        // 5xx 대신 4xx로 fail-fast — role null은 Set.of(...).contains(null)이 NPE(→500)를 던지므로 먼저 가린다.
+        if (user.role() == null || !BRANCH_ROLES.contains(user.role())) {
             throw new ForbiddenRoleException("지점 대시보드 할 일 조회는 지점 사용자만 가능합니다.");
         }
+        // 소속 창고가 없으면 조회 자체가 불가 — null/blank tenancyId가 쿼리로 새어 빈 결과로 위장되지 않게 차단.
         String warehouseCode = user.tenancyId();
+        if (warehouseCode == null || warehouseCode.isBlank()) {
+            throw new ForbiddenRoleException("소속 지점(창고)이 없는 사용자는 지점 대시보드를 조회할 수 없습니다.");
+        }
 
         // 2. [읽기 tx] 탭 카운트 2종 + 요청 탭 상위 N건(대기 오래된 순) + 라인 요약 — 외부 호출 없음.
         return readTx.execute(txStatus -> {

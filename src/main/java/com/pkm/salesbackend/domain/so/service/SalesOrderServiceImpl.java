@@ -79,6 +79,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private final SalesUserClient salesUserClient;
     private final SalesItemClient salesItemClient;
     private final SalesInventoryClient salesInventoryClient;
+    private final SalesActivityClient salesActivityClient;
     private final IdempotencyService idempotencyService;
     private final SalesOrderMapper salesOrderMapper;
     private final PlatformTransactionManager txManager;
@@ -361,7 +362,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 5. [쓰기 tx] 채번 + 발주 저장 — DB 구간만 트랜잭션. (외부 호출은 위에서 이미 끝남)
         Map<String, ItemInfo> resolvedItems = itemMap;
         long finalTotal = totalAmount;
-        return writeTx.execute(txStatus -> {
+        SalesOrderResponse created = writeTx.execute(txStatus -> {
             String soNumber = generateSoNumber();
             SalesOrder order = salesOrderMapper.toSalesOrder(
                     soNumber, fromWarehouseCode, warehouse.name(),
@@ -375,6 +376,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             salesOrderRepository.save(order);
             return salesOrderMapper.toResponse(order);
         });
+
+        // 6. 작업 이력 기록 — 커밋 후 트랜잭션 밖, best-effort(실패해도 생성 결과를 깨지 않음).
+        salesActivityClient.record(SalesActivityAction.SO_CREATE, created.soNumber());
+        return created;
     }
 
     @Override
@@ -421,7 +426,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
         // 4. [쓰기 tx] 라인 재구성 + 헤더 갱신 — DB 구간만 트랜잭션.
         Map<String, ItemInfo> newItems = itemMap;
-        return writeTx.execute(txStatus -> {
+        SalesOrderResponse updated = writeTx.execute(txStatus -> {
             SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                     .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
             // 재진입 방어 — 읽기 tx 이후 상태가 바뀌었을 수 있어 DRAFT 재확인.
@@ -467,6 +472,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
             return salesOrderMapper.toResponse(order);
         });
+
+        // 작업 이력 기록 — 커밋 후 트랜잭션 밖, best-effort.
+        salesActivityClient.record(SalesActivityAction.SO_UPDATE, soNumber);
+        return updated;
     }
 
     @Override
@@ -504,7 +513,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         WarehouseInfo warehouse = resolveActiveWarehouse(plan.fromWarehouseCode());
 
         // 4. [쓰기 tx] 스냅샷 반영 + totalAmount 계산 + 상태 전환 — DB 구간만 트랜잭션.
-        return writeTx.execute(txStatus -> {
+        SalesOrderResponse submitted = writeTx.execute(txStatus -> {
             SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                     .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
             // 재진입 방어 — 읽기 tx 이후 상태가 바뀌었을 수 있어 DRAFT 재확인.
@@ -524,6 +533,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             order.submit(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
             return salesOrderMapper.toResponse(order);
         });
+
+        // 작업 이력 기록(draft 제출) — 커밋 후 트랜잭션 밖, best-effort.
+        salesActivityClient.record(SalesActivityAction.SO_SUBMIT, soNumber);
+        return submitted;
     }
 
     // 멱등 저장 키 — 선행 문서 soNumber를 그대로 멱등키로 쓰되(규약 §2.3(a)·§4.1), 같은 soNumber라도
@@ -556,7 +569,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             return replay.get();
         }
         try {
-            return doApprove(user, soNumber, request, idempotencyKey);
+            SalesOrderResponse approved = doApprove(user, soNumber, request, idempotencyKey);
+            // 작업 이력 기록 — 멱등 replay(위 early-return)는 제외하고, 실승인 1회만 기록. best-effort.
+            salesActivityClient.record(SalesActivityAction.SO_APPROVE, soNumber);
+            return approved;
         } catch (RuntimeException e) {
             idempotencyService.abort(idempotencyKey);   // 실패 → IN_PROGRESS 제거(재시도 깨끗)
             throw e;
@@ -741,7 +757,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 .orElseThrow(UserNotFoundException::new);
 
         // 2. [쓰기 tx] 대상 조회 + tenancy/권한 검증 + 상태 전이 — DB 구간만 트랜잭션.
-        return writeTx.execute(txStatus -> {
+        SalesOrderResponse canceled = writeTx.execute(txStatus -> {
             SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                     .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
             // Tenancy 위반은 404로 은닉(에러표준 §4) — 권한(403)보다 먼저 검사해 타 지점 발주 존재를 노출하지 않는다.
@@ -755,6 +771,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             order.cancel(user.employeeNumber(), user.name(), OffsetDateTime.now(clock));
             return salesOrderMapper.toResponse(order);
         });
+
+        // 작업 이력 기록(draft 취소) — 커밋 후 트랜잭션 밖, best-effort.
+        salesActivityClient.record(SalesActivityAction.SO_CANCEL, soNumber);
+        return canceled;
     }
 
     @Override
@@ -766,7 +786,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         validateRole(user, HQ_DECISION_ROLES, "발주 요청 거절은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
 
         // 2. [쓰기 tx] 대상 조회 + 상태 전이 — DB 구간만 트랜잭션.
-        return writeTx.execute(txStatus -> {
+        SalesOrderResponse rejected = writeTx.execute(txStatus -> {
             SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                     .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
             // REQUESTED → REJECTED 전이 + rejected*·거절 사유(rejectCause·rejectNote) 기록. (상태 검증은 엔티티가 수행)
@@ -774,6 +794,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                     request.rejectCause(), request.rejectNote(), OffsetDateTime.now(clock));
             return salesOrderMapper.toResponse(order);
         });
+
+        // 작업 이력 기록 — 커밋 후 트랜잭션 밖, best-effort.
+        salesActivityClient.record(SalesActivityAction.SO_REJECT, soNumber);
+        return rejected;
     }
 
     // ── 공통 해소 헬퍼 ─────────────────────────────────────────

@@ -20,4 +20,18 @@ public interface SalesActivityClient {
      * @param targetCode 대상 문서 식별자(발주 번호, 예: {@code SO-2026-0123})
      */
     void record(SalesActivityAction action, String targetCode);
+
+    /**
+     * 입고 계열 작업 이력 1건을 부품·수량과 함께 기록한다({@code GR_RECEIVE}). SO 라인 단위로 호출하므로
+     * 라인이 N개면 N번 호출된다(설계서: {@code quantity}는 입고/출고일 때만 유효·필수).
+     *
+     * @param action     기록할 작업 종류(입고 계열, 현재는 {@code GR_RECEIVE})
+     * @param targetCode 대상 문서 식별자(발주 번호, 예: {@code SO-2026-0123})
+     * @param quantity   입고 수량(1 이상)
+     * @param itemId     부품 PK — Sales는 라인에 보관하지 않으므로 보통 {@code null}
+     * @param itemSku    부품 코드(검색용)
+     * @param itemName   부품명 스냅샷(검색용)
+     */
+    void recordInbound(SalesActivityAction action, String targetCode,
+                       int quantity, Long itemId, String itemSku, String itemName);
 }

@@ -39,15 +39,6 @@ public class SalesOrderController {
     private final SalesOrderLineService salesOrderLineService;
 
     @Operation(
-            summary = "SalesOrder 목록 조회(테스트용)",
-            description = "발주 전체를 원본 SalesOrderResponse로 오프셋 페이징 조회한다. (디버그/임시 엔드포인트)")
-    @GetMapping("/salesorders")
-    public PageResponse<SalesOrderResponse> getSalesOrderList(
-            @ParameterObject @PageableDefault(size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return salesOrderService.getSalesOrderList(pageable);
-    }
-
-    @Operation(
             summary = "발주 요청 목록 조회 [본사/지점 공통]",
             description = "발주 요청 목록을 오프셋 페이징으로 조회한다. "
                     + "본사(ADMIN·HQ_*)는 전체 지점 조회 + branchCode 필터 가능, "
@@ -59,15 +50,6 @@ public class SalesOrderController {
             @ParameterObject SalesOrderSearchCondition condition,
             @ParameterObject @PageableDefault(size = 20, sort = "updatedAt", direction = Sort.Direction.DESC) Pageable pageable) {
         return salesOrderService.getSalesOrders(condition, pageable);
-    }
-
-    @Operation(
-            summary = "SalesOrderLine 목록 조회(테스트용)",
-            description = "발주 요청 라인 전체를 오프셋 페이지네이션으로 조회한다. (디버그/임시 엔드포인트)")
-    @GetMapping("/salesorderlines")
-    public PageResponse<SalesOrderLineResponse> getSalesOrderLineList(
-            @ParameterObject @PageableDefault(size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
-        return salesOrderLineService.getSalesOrderLineList(pageable);
     }
 
     @Operation(

@@ -42,6 +42,15 @@ dependencies {
 	testAnnotationProcessor 'org.projectlombok:lombok'
 	implementation 'org.springframework.boot:spring-boot-starter-validation'
 	implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.0.3'
+	// AiChat 챗봇이 부팅 시 inventory처럼 수집하는 MCP 서버(@McpTool 어노테이션 스캔, Spring AI 2.0.0 GA).
+	// 조회 전용 STATELESS — 세션 무상태라 ECS 수평확장에 무손실(MCP 컨벤션 §5).
+	implementation 'org.springframework.ai:spring-ai-starter-mcp-server-webmvc'
+}
+
+dependencyManagement {
+	imports {
+		mavenBom 'org.springframework.ai:spring-ai-bom:2.0.0'
+	}
 }
 
 tasks.named('test') {

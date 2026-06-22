@@ -1,0 +1,45 @@
+package com.pkm.salesbackend.infrastructure.activity.service;
+
+import com.pkm.salesbackend.domain.so.service.SalesActivityAction;
+import com.pkm.salesbackend.domain.so.service.SalesActivityClient;
+import com.pkm.salesbackend.infrastructure.activity.client.ActivityApiClient;
+import com.pkm.salesbackend.infrastructure.activity.dto.ActivityRecordRequest;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClientResponseException;
+
+/**
+ * 작업 이력 기록 실 HTTP 구현체. {@code @Profile("!mock-activity")} — mock-activity 프로파일을 빼면 활성화되어
+ * {@link MockSalesActivityClient Mock}을 대체한다(통신 컨벤션 v1.2, User/Item과 동일 패턴).
+ *
+ * <p><b>best-effort</b>: 작업 이력은 부가 기능이라 기록 실패가 본 작업(발주 생성/수정/승인 등)을 깨면 안 된다.
+ * 다른 클라이언트의 "실패 → 503"과 달리, 다운스트림 실패를 삼키고(WARN 로그) 정상 반환한다 — 호출부는
+ * 본 작업 커밋 직후 트랜잭션 밖에서 이걸 호출하므로, 던지면 이미 성공한 작업이 503으로 뒤집힌다.
+ */
+@Slf4j
+@Component
+@Profile("!mock-activity")
+@RequiredArgsConstructor
+public class SalesActivityClientImpl implements SalesActivityClient {
+
+    private final ActivityApiClient activityApiClient;
+
+    @Override
+    public void record(SalesActivityAction action, String targetCode) {
+        // SO 계열은 수량·부품 정보가 없어 action과 대상 문서만 보낸다(나머지 필드는 null → NON_NULL로 미직렬화).
+        try {
+            activityApiClient.record(new ActivityRecordRequest(
+                    action.name(), null, null, null, null, targetCode));
+        } catch (RestClientResponseException e) {
+            // 다운스트림이 4xx/5xx로 거절 — 상태코드와 응답 바디(ProblemDetail)까지 남겨 원인을 즉시 본다.
+            // best-effort라 본 작업엔 영향 없음(삼킨다).
+            log.warn("작업 이력 기록 실패(무시): action={}, targetCode={}, status={}, body={}",
+                    action, targetCode, e.getStatusCode(), e.getResponseBodyAsString(), e);
+        } catch (RuntimeException e) {
+            // 타임아웃·연결 실패 등 응답 바디 없는 실패 — 마찬가지로 삼킨다.
+            log.warn("작업 이력 기록 실패(무시): action={}, targetCode={}", action, targetCode, e);
+        }
+    }
+}

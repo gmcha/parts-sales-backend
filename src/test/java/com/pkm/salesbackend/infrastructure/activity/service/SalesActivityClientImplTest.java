@@ -5,7 +5,9 @@ import com.pkm.salesbackend.infrastructure.activity.client.ActivityApiClient;
 import com.pkm.salesbackend.infrastructure.activity.dto.ActivityRecordRequest;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -43,6 +45,22 @@ class SalesActivityClientImplTest {
 
         // 기록 실패가 호출부로 전파되면 안 된다 — 본 작업(발주 생성/승인 등)이 503으로 뒤집힘.
         assertThatCode(() -> client.record(SalesActivityAction.SO_CREATE, "SO-2026-0001"))
+                .doesNotThrowAnyException();
+    }
+
+    @Test
+    void swallows_downstream_4xx_response_with_body_best_effort() {
+        // 응답 바디가 있는 4xx(RestClientResponseException)는 별도 분기에서 status+스니펫을 남기고 삼킨다.
+        // 이 분기도 호출부로 예외를 전파하지 않아야 한다.
+        byte[] body = "{\"code\":\"COMMON_INVALID_INPUT\",\"detail\":\"action: must not be null\"}"
+                .getBytes(StandardCharsets.UTF_8);
+        ActivityApiClient failing = req -> {
+            throw new RestClientResponseException(
+                    "400 Bad Request", 400, "Bad Request", null, body, StandardCharsets.UTF_8);
+        };
+        SalesActivityClientImpl client = new SalesActivityClientImpl(failing);
+
+        assertThatCode(() -> client.record(SalesActivityAction.SO_SUBMIT, "SO-2026-0123"))
                 .doesNotThrowAnyException();
     }
 }

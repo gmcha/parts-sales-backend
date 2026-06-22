@@ -24,6 +24,9 @@ import org.springframework.web.client.RestClientResponseException;
 @RequiredArgsConstructor
 public class SalesActivityClientImpl implements SalesActivityClient {
 
+    // 운영 로그에 남길 응답 바디 스니펫 최대 길이 — 전체 원문 노출(내부 오류 상세·식별자)을 피한다.
+    private static final int MAX_BODY_SNIPPET = 200;
+
     private final ActivityApiClient activityApiClient;
 
     @Override
@@ -33,13 +36,24 @@ public class SalesActivityClientImpl implements SalesActivityClient {
             activityApiClient.record(new ActivityRecordRequest(
                     action.name(), null, null, null, null, targetCode));
         } catch (RestClientResponseException e) {
-            // 다운스트림이 4xx/5xx로 거절 — 상태코드와 응답 바디(ProblemDetail)까지 남겨 원인을 즉시 본다.
-            // best-effort라 본 작업엔 영향 없음(삼킨다).
-            log.warn("작업 이력 기록 실패(무시): action={}, targetCode={}, status={}, body={}",
-                    action, targetCode, e.getStatusCode(), e.getResponseBodyAsString(), e);
+            // 다운스트림 4xx/5xx 거절 — 상태코드 중심으로 남기고 응답 바디는 앞부분 스니펫만 남긴다.
+            // 원문 전체엔 내부 오류 상세·식별자가 섞일 수 있어 운영 로그 노출을 피한다. best-effort라 본 작업엔 영향 없음.
+            log.warn("작업 이력 기록 실패(무시): action={}, targetCode={}, status={}, bodySnippet={}",
+                    action, targetCode, e.getStatusCode(), bodySnippet(e.getResponseBodyAsString()));
         } catch (RuntimeException e) {
             // 타임아웃·연결 실패 등 응답 바디 없는 실패 — 마찬가지로 삼킨다.
             log.warn("작업 이력 기록 실패(무시): action={}, targetCode={}", action, targetCode, e);
         }
+    }
+
+    /** 응답 바디를 운영 로그에 안전하게 남기도록 공백 정리 후 앞부분만 잘라낸다(장문·민감정보 노출 방지). */
+    private static String bodySnippet(String body) {
+        if (body == null || body.isBlank()) {
+            return "";
+        }
+        String trimmed = body.strip();
+        return trimmed.length() <= MAX_BODY_SNIPPET
+                ? trimmed
+                : trimmed.substring(0, MAX_BODY_SNIPPET) + "…(truncated)";
     }
 }

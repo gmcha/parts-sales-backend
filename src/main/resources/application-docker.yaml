@@ -3,6 +3,15 @@ spring:
   config:
     activate:
       on-profile: docker
+  ai:
+    mcp:
+      server:                  # AiChat이 수집하는 조회 전용 MCP 서버(@McpTool 스캔, Spring AI 2.0.0 GA). base application.yaml이 gitignore라 프로파일에 둔다.
+        name: sales-mcp
+        version: 1.0.0
+        protocol: STATELESS    # 조회 전용 — 세션 무상태(ECS 수평확장, ALB sticky 불필요)
+        type: SYNC
+        annotation-scanner:
+          enabled: true        # @McpTool 메서드 자동 스캔·등록
   datasource:                  # 값은 인프라가 compose에서 주입 — 팀원은 변수 이름만 선언
     url: ${SPRING_DATASOURCE_URL}
     username: ${SPRING_DATASOURCE_USERNAME}

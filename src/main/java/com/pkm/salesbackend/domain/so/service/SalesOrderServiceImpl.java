@@ -124,11 +124,6 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 ? condition
                 : new SalesOrderSearchCondition(null, null, null, null, null);
 
-        // 0. 페이지 크기 화이트리스트 강제
-        if (!ALLOWED_PAGE_SIZES.contains(pageable.getPageSize())) {
-            throw new InvalidRequestException("페이지 크기는 " + ALLOWED_PAGE_SIZES + " 중 하나여야 합니다.");
-        }
-
         // 1. 요청자 권한 → 조회 범위 결정 (지점은 자기 창고 강제, 본사는 전체 + 선택적 지점 필터)
         UserInfo user = userGuard.currentUser();
         String forcedWarehouseCode = null;
@@ -162,8 +157,11 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 정렬은 서버 고정 — 최신순(updatedAt DESC)만 지원. 클라이언트가 보낸 sort는 무시하고
         // page/size만 받아들인다. (정렬 옵션 확장 시 화이트리스트로 풀 예정)
         // id DESC를 tie-breaker로 둬, updatedAt이 동일할 때도 페이지 간 순서가 결정적이게 한다(중복/누락 방지).
+        // 페이지 크기 상한 클램프 — 거부 대신 클램프(MCP 도구는 McpPaging로 이미 [1,100], 웹 ?size=는 여기서 상한).
+        // 깊은 OFFSET 폭주 방지. Inventory MCP 컨벤션(거부 아닌 clamp)과 정합.
+        int clampedSize = Math.min(Math.max(1, pageable.getPageSize()), MAX_PAGE_SIZE);
         Pageable fixedPageable = PageRequest.of(
-                pageable.getPageNumber(), pageable.getPageSize(),
+                pageable.getPageNumber(), clampedSize,
                 Sort.by(Sort.Direction.DESC, "updatedAt", "id"));
 
         // 창고 한정: 지점은 강제 코드, 본사는 선택적 지점 필터. 둘 다 없으면 null(전체).
@@ -812,14 +810,14 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         return rejected;
     }
 
-    // ── 집계 제외 상태·페이지 크기 화이트리스트 ─────────────────
+    // ── 집계 제외 상태·페이지 크기 상한 ─────────────────
     // 역할 상수·검증과 현재 사용자 해소는 SalesUserGuard로 일원화됨(null-safe).
     // 본사 KPI 활성 발주 집계에서 제외할 상태.
     private static final List<Status> KPI_INACTIVE_STATUSES = List.of(Status.DRAFT, Status.CANCELED, Status.REJECTED);
     // 지점 KPI 전체 발주 집계에서 제외할 상태 (본사와 달리 DRAFT는 포함).
     private static final List<Status> BRANCH_KPI_INACTIVE_STATUSES = List.of(Status.CANCELED, Status.REJECTED);
     private static final List<Status> HQ_HIDDEN_STATUSES = List.of(Status.DRAFT, Status.CANCELED);
-    private static final Set<Integer> ALLOWED_PAGE_SIZES = Set.of(10, 20, 50);
+    private static final int MAX_PAGE_SIZE = 100;   // 목록 페이지 크기 상한(웹 ?size=·MCP 공통 클램프). McpPaging.MAX_LIMIT과 동일.
 
     // ── 검색 조건 헬퍼 ─────────────────────────────────────────
     private static boolean isEmpty(List<?> list) {

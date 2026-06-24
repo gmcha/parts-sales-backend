@@ -39,13 +39,13 @@ class SalesActivityClientImplTest {
     }
 
     @Test
-    void item_movement_sends_quantity_and_item_fields() {
+    void inbound_sends_quantity_and_item_fields() {
         List<ActivityRecordRequest> captured = new ArrayList<>();
         ActivityApiClient fake = captured::add;
         SalesActivityClientImpl client = new SalesActivityClientImpl(fake);
 
-        // 입고(GR_RECEIVE)는 라인 단위 1건 — 수량·부품 스냅샷을 함께 보낸다(itemId는 미보관이라 null).
-        client.recordItemMovement(SalesActivityAction.GR_RECEIVE, "SO-2026-0123",
+        // 입고는 라인 단위 1건 — 수량·부품 스냅샷을 함께 보낸다(itemId는 미보관이라 null).
+        client.recordInbound(SalesActivityAction.GR_RECEIVE, "SO-2026-0123",
                 21, null, "ENG-OIL-5W30-1L", "엔진오일 5W-30 1L");
 
         assertThat(captured).hasSize(1);
@@ -59,30 +59,13 @@ class SalesActivityClientImplTest {
     }
 
     @Test
-    void item_movement_carries_hq_issue_action() {
-        List<ActivityRecordRequest> captured = new ArrayList<>();
-        ActivityApiClient fake = captured::add;
-        SalesActivityClientImpl client = new SalesActivityClientImpl(fake);
-
-        // 본사 승인 시 출고(HQ_ISSUE)도 같은 경로로 라인 단위 1건씩 수량·부품을 보낸다.
-        client.recordItemMovement(SalesActivityAction.HQ_ISSUE, "SO-2026-0123",
-                7, null, "ENG-OIL-5W30-1L", "엔진오일 5W-30 1L");
-
-        assertThat(captured).hasSize(1);
-        ActivityRecordRequest sent = captured.get(0);
-        assertThat(sent.action()).isEqualTo("HQ_ISSUE");
-        assertThat(sent.quantity()).isEqualTo(7);
-        assertThat(sent.itemSku()).isEqualTo("ENG-OIL-5W30-1L");
-    }
-
-    @Test
-    void item_movement_swallows_downstream_failure_best_effort() {
+    void inbound_swallows_downstream_failure_best_effort() {
         ActivityApiClient failing = req -> { throw new RestClientException("boom"); };
         SalesActivityClientImpl client = new SalesActivityClientImpl(failing);
 
-        // 입출고 기록 실패도 본 작업(입고/출고 처리)을 깨면 안 된다.
-        assertThatCode(() -> client.recordItemMovement(
-                SalesActivityAction.HQ_ISSUE, "SO-2026-0001", 5, null, "SKU-1", "부품1"))
+        // 입고 기록 실패도 본 작업(입고 처리)을 깨면 안 된다.
+        assertThatCode(() -> client.recordInbound(
+                SalesActivityAction.GR_RECEIVE, "SO-2026-0001", 5, null, "SKU-1", "부품1"))
                 .doesNotThrowAnyException();
     }
 

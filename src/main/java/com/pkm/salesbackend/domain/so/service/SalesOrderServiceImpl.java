@@ -740,12 +740,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     }
 
     @Override
-    public BranchSalesOrderKpiResponse getBranchKpis() {
-        // 지점(BRANCH_*)만 조회 가능 — 자기 소속 창고(tenancyId) 발주만 집계.
-        UserInfo user = userGuard.requireBranchUser("지점 발주 KPI 조회는 지점 사용자만 가능합니다.");   // 외부 호출, 트랜잭션 밖
-        // 소속 창고가 없으면(tenancyId null/blank) 빈 결과(0건)로 위장되지 않게 4xx로 차단.
-        String warehouseCode = userGuard.requireBranchWarehouse(
-                user, "소속 지점(창고)이 없는 사용자는 지점 발주 KPI를 조회할 수 없습니다.");
+    public BranchSalesOrderKpiResponse getBranchKpis(String warehouseCodeParam) {
+        // 지점(BRANCH_*)·ADMIN만 조회 가능. 조회 대상 지점(창고)을 역할에 따라 해소한다.
+        UserInfo user = userGuard.currentUser();   // 외부 호출, 트랜잭션 밖
+        String warehouseCode = resolveBranchKpiWarehouseCode(user, warehouseCodeParam);
 
         // 최근 7일 입고 집계 기준: 현재시각 − 7일 (receivedAt >= cutoff). 롤링 윈도.
         OffsetDateTime receivedSince = OffsetDateTime.now(clock).minusDays(7);
@@ -767,6 +765,33 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                     totalActiveCount, pendingBranchApprovalCount, pendingHqApprovalCount,
                     pendingArrivalCount, recentReceivedCount);
         });
+    }
+
+    /**
+     * 지점 발주 KPI의 집계 대상 지점(창고) 코드를 역할에 따라 해소한다.
+     * <ul>
+     *   <li>BRANCH_* — 본인 소속 창고(tenancyId)로 한정. warehouseCode 파라미터는 무시(타 지점 열람 차단).</li>
+     *   <li>ADMIN — 조회할 지점을 warehouseCode로 명시해야 한다(없으면 400). 존재·활성 창고인지 검증한다(없거나 비활성이면 422).</li>
+     *   <li>그 외(HQ_MANAGER·HQ_STAFF 등) — 403.</li>
+     * </ul>
+     * 외부 호출(User·Inventory)을 동반하므로 호출 측이 트랜잭션 밖에서 호출한다.
+     */
+    private String resolveBranchKpiWarehouseCode(UserInfo user, String warehouseCodeParam) {
+        if (userGuard.isBranch(user)) {
+            // 소속 창고가 없으면(tenancyId null/blank) 빈 결과(0건)로 위장되지 않게 4xx로 차단.
+            return userGuard.requireBranchWarehouse(
+                    user, "소속 지점(창고)이 없는 사용자는 지점 발주 KPI를 조회할 수 없습니다.");
+        }
+        if ("ADMIN".equals(user.role())) {
+            if (warehouseCodeParam == null || warehouseCodeParam.isBlank()) {
+                throw new InvalidRequestException(
+                        "warehouseCode: ADMIN은 조회할 지점(창고) 코드를 지정해야 합니다.");
+            }
+            // 오타·존재하지 않는 코드가 0건으로 조용히 반환되지 않게, 발주 경로와 동일하게 존재·활성 검증.
+            return resolveActiveWarehouse(warehouseCodeParam.trim()).code();
+        }
+        throw new ForbiddenRoleException(
+                "지점 발주 KPI 조회는 지점 사용자 또는 ADMIN만 가능합니다.");
     }
 
     @Override

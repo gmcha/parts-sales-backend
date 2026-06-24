@@ -102,9 +102,11 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private record DraftEditPlan(Map<String, LineSnapshot> existingBySku, Set<String> newSkus) {}
     private record SubmitPlan(Set<String> skus, String fromWarehouseCode) {}
     private record DetailData(SalesOrder order, List<SalesOrderLine> lines, String fromWarehouseCode) {}
-    // 입고 오케스트레이션 값 홀더 — Inventory 입고 커맨드(sku 집계)와 작업 이력 라인(라인별 부품·수량)을 함께 들고 나온다.
-    private record DeliverPlan(List<InboundCommand.Item> inboundItems, List<InboundActivityLine> activityLines) {}
-    private record InboundActivityLine(String sku, String itemName, int quantity) {}
+    // 입출고 오케스트레이션 값 홀더 — Inventory 커맨드(sku 집계)와 작업 이력 라인(라인별 부품·수량)을 함께 들고 나온다.
+    private record DeliverPlan(List<InboundCommand.Item> inboundItems, List<ActivityItemLine> activityLines) {}
+    private record ApprovePlan(List<OutboundCommand.Item> outboundItems, List<ActivityItemLine> activityLines) {}
+    // 입출고 작업 이력 라인 스냅샷(라인별 1건) — lazy 세션 밖에서도 안전한 평범한 값만 담는다.
+    private record ActivityItemLine(String sku, String itemName, int quantity) {}
 
     private static final int DEFAULT_RANGE_DAYS = 90;
     private static final long MAX_RANGE_DAYS = 365;
@@ -581,10 +583,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 1. 요청자 — 본사 ADMIN·HQ_MANAGER만 승인 가능. (HQ_STAFF·지점 불가)
         userGuard.requireDecision(user, "발주 요청 승인은 ADMIN 또는 HQ_MANAGER만 가능합니다.");
 
-        // 2. [트랜잭션 #1 · 읽기] 대상 조회 + 상태 검증(REQUESTED) + 출고 품목 집계.
+        // 2. [트랜잭션 #1 · 읽기] 대상 조회 + 상태 검증(REQUESTED) + 출고 품목 집계 + 라인 스냅샷.
         //    lazy 라인(open-in-view=false)은 세션 안에서만 읽히므로, 외부 호출에 넘길 값(OutboundCommand.Item)을
-        //    여기서 확정해 들고 나온다. 트랜잭션은 이 읽기 동안만 열린다.
-        List<OutboundCommand.Item> outboundItems = readTx.execute(txStatus -> {
+        //    여기서 확정해 들고 나온다. 작업 이력은 라인 단위 1건씩 남길 수 있게 라인 스냅샷도 함께 떠낸다.
+        ApprovePlan plan = readTx.execute(txStatus -> {
             SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                     .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
             if (order.getStatus() != Status.REQUESTED) {
@@ -596,25 +598,29 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 throw new InvalidSalesOrderException("승인할 발주 요청에 품목이 없습니다: soNumber=" + soNumber);
             }
             Map<String, Integer> requiredBySku = new HashMap<>();
+            List<ActivityItemLine> activityLines = new ArrayList<>();
             for (SalesOrderLine line : lines) {
                 requiredBySku.merge(line.getSku(), line.getQuantity(), Integer::sum);
+                // 작업 이력은 라인별로 1건 — 부품 스냅샷(sku·명)과 출고 수량을 lazy 세션 안에서 평범한 값으로 떠낸다.
+                activityLines.add(new ActivityItemLine(line.getSku(), line.getNameSnapshot(), line.getQuantity()));
             }
-            return requiredBySku.entrySet().stream()
+            List<OutboundCommand.Item> outboundItems = requiredBySku.entrySet().stream()
                     .map(e -> new OutboundCommand.Item(e.getKey(), e.getValue()))
                     .toList();
+            return new ApprovePlan(outboundItems, activityLines);
         });
 
         // 3. [트랜잭션 밖 · 외부 통신] 출고 창고 검증(읽기) + Inventory 출고 차감(쓰기).
         //    컨벤션: 외부 통신은 트랜잭션 밖 — 외부 I/O 동안 DB 커넥션을 잡지 않는다.
         //    재고 충분성은 Inventory가 단일 진실원본으로 검증한다(미취급 → 404, 가용 부족 → 422 로 클라이언트가 변환).
         WarehouseInfo toWarehouse = resolveActiveWarehouse(request.toWarehouseCode());
-        salesInventoryClient.requestOutbound(new OutboundCommand(toWarehouse.code(), soNumber, outboundItems));
+        salesInventoryClient.requestOutbound(new OutboundCommand(toWarehouse.code(), soNumber, plan.outboundItems()));
 
         // 4. [트랜잭션 #2 · 쓰기] 출고 성공 → SHIPPED 전이 + 스냅샷 + 멱등 COMPLETED(상태 전이와 원자적 커밋).
         //    ⚠️ dual-write: 외부 출고가 끝난 뒤 이 트랜잭션이 실패하면 "Inventory는 차감됐는데 주문은 REQUESTED" 불일치 가능.
         //       (외부 호출을 트랜잭션 밖으로 뺐어도 saga 특성상 잔존 — 실연동 시 보상/Outbox/정합성 배치로 보강 필요.)
         //       다만 이 트랜잭션은 외부 I/O를 포함하지 않아 짧고, 커넥션 점유·충돌 창이 최소화된다.
-        return writeTx.execute(txStatus -> {
+        SalesOrderResponse shipped = writeTx.execute(txStatus -> {
             SalesOrder order = salesOrderRepository.findBySoNumber(soNumber)
                     .orElseThrow(() -> new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber));
             order.approve(toWarehouse.code(), toWarehouse.name(),
@@ -623,6 +629,17 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             idempotencyService.complete(idempotencyKey, 200, response);
             return response;
         });
+
+        // 5. 작업 이력 기록(본사 출고 처리) — 커밋 후 트랜잭션 밖, best-effort. 라인 N개면 N번 호출(설계서: 출고는 부품·수량 동반).
+        //    itemId는 Sales 라인에 보관하지 않아 null(설계서상 N) — itemSku·itemName 스냅샷만 검색용으로 넘긴다.
+        //    멱등 replay는 approveSalesOrder의 early-return으로 여기 도달하지 않아, 실승인 1회당 1세트만 기록된다.
+        //    SO_APPROVE(문서 승인 이벤트)는 호출부(approveSalesOrder)에서 별도로 1건 남긴다 — HQ_ISSUE는 물리 출고 이력.
+        for (ActivityItemLine line : plan.activityLines()) {
+            salesActivityClient.recordItemMovement(
+                    SalesActivityAction.HQ_ISSUE, soNumber,
+                    line.quantity(), null, line.sku(), line.itemName());
+        }
+        return shipped;
     }
 
     @Override
@@ -663,11 +680,11 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 throw new SalesOrderNotFoundException("발주 요청을 찾을 수 없습니다: soNumber=" + soNumber);
             }
             Map<String, Integer> inboundBySku = new HashMap<>();
-            List<InboundActivityLine> activityLines = new ArrayList<>();
+            List<ActivityItemLine> activityLines = new ArrayList<>();
             for (SalesOrderLine line : order.getLines()) {
                 inboundBySku.merge(line.getSku(), line.getQuantity(), Integer::sum);
                 // 작업 이력은 라인별로 1건 — 부품 스냅샷(sku·명)과 주문 수량을 lazy 세션 안에서 평범한 값으로 떠낸다.
-                activityLines.add(new InboundActivityLine(line.getSku(), line.getNameSnapshot(), line.getQuantity()));
+                activityLines.add(new ActivityItemLine(line.getSku(), line.getNameSnapshot(), line.getQuantity()));
             }
             List<InboundCommand.Item> inboundItems = inboundBySku.entrySet().stream()
                     .map(e -> new InboundCommand.Item(e.getKey(), e.getValue()))
@@ -693,8 +710,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         // 5. 작업 이력 기록(입고 처리) — 커밋 후 트랜잭션 밖, best-effort. 라인 N개면 N번 호출(설계서: 입고는 부품·수량 동반).
         //    itemId는 Sales 라인에 보관하지 않아 null(설계서상 N) — itemSku·itemName 스냅샷만 검색용으로 넘긴다.
         //    멱등 replay는 deliverSalesOrder의 early-return으로 여기 도달하지 않아, 실입고 1회당 1세트만 기록된다.
-        for (InboundActivityLine line : plan.activityLines()) {
-            salesActivityClient.recordInbound(
+        for (ActivityItemLine line : plan.activityLines()) {
+            salesActivityClient.recordItemMovement(
                     SalesActivityAction.GR_RECEIVE, soNumber,
                     line.quantity(), null, line.sku(), line.itemName());
         }

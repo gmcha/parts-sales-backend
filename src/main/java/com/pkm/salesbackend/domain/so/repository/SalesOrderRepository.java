@@ -40,6 +40,10 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
     /** 특정 창고에서 지정 상태들을 제외한 발주 건수. (지점 KPI 전체: CANCELED·REJECTED 제외, DRAFT 포함) */
     long countByFromWarehouseCodeAndStatusNotIn(String fromWarehouseCode, Collection<Status> statuses);
 
+    /** 특정 창고의 특정 상태이면서 receivedAt이 기준 시각 이후인 발주 건수. (지점 KPI: 최근 7일 입고=DELIVERED) */
+    long countByFromWarehouseCodeAndStatusAndReceivedAtGreaterThanEqual(
+            String fromWarehouseCode, Status status, OffsetDateTime since);
+
     /**
      * 특정 창고의 특정 상태 발주 목록. 정렬·건수 제한은 Pageable로 받는다.
      * (지점 대시보드 할 일: 승인 대기=REQUESTED, 도착 미확인=SHIPPED를 대기 오래된 순으로 상위 N건)

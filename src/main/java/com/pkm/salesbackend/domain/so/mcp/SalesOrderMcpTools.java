@@ -88,9 +88,10 @@ public class SalesOrderMcpTools {
     }
 
     @McpTool(
-            description = "지점(Branch) 발주 KPI 3종을 요청자 소속 창고 발주만 집계해 반환한다. 지점(BRANCH_*)만 조회 가능. "
-                    + "totalActiveCount=전체 발주 수(CANCELED·REJECTED 제외, DRAFT 포함), pendingApprovalCount=승인 대기 수(REQUESTED), "
-                    + "pendingArrivalCount=도착 대기 수(SHIPPED).",
+            description = "지점(Branch) 발주 KPI 5종을 요청자 소속 창고 발주만 집계해 반환한다. 지점(BRANCH_*)만 조회 가능. "
+                    + "totalActiveCount=전체 발주 수(CANCELED·REJECTED 제외, DRAFT 포함), "
+                    + "pendingBranchApprovalCount=지점 승인 대기 수(DRAFT), pendingHqApprovalCount=본사 승인 대기 수(REQUESTED), "
+                    + "pendingArrivalCount=도착 대기 수(SHIPPED), recentReceivedCount=최근 7일 입고 수(receivedAt 기준).",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, openWorldHint = false))
     public BranchSalesOrderKpiResponse getBranchSalesOrderKpis() {
         return salesOrderService.getBranchKpis();

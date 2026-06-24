@@ -730,15 +730,25 @@ public class SalesOrderServiceImpl implements SalesOrderService {
         String warehouseCode = userGuard.requireBranchWarehouse(
                 user, "소속 지점(창고)이 없는 사용자는 지점 발주 KPI를 조회할 수 없습니다.");
 
+        // 최근 7일 입고 집계 기준: 현재시각 − 7일 (receivedAt >= cutoff). 롤링 윈도.
+        OffsetDateTime receivedSince = OffsetDateTime.now(clock).minusDays(7);
+
         // [읽기 tx] 집계 카운트만 — 외부 호출 없음.
         return readTx.execute(txStatus -> {
             long totalActiveCount = salesOrderRepository
                     .countByFromWarehouseCodeAndStatusNotIn(warehouseCode, BRANCH_KPI_INACTIVE_STATUSES);
-            long pendingApprovalCount = salesOrderRepository
+            long pendingBranchApprovalCount = salesOrderRepository
+                    .countByFromWarehouseCodeAndStatus(warehouseCode, Status.DRAFT);
+            long pendingHqApprovalCount = salesOrderRepository
                     .countByFromWarehouseCodeAndStatus(warehouseCode, Status.REQUESTED);
             long pendingArrivalCount = salesOrderRepository
                     .countByFromWarehouseCodeAndStatus(warehouseCode, Status.SHIPPED);
-            return new BranchSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount, pendingArrivalCount);
+            long recentReceivedCount = salesOrderRepository
+                    .countByFromWarehouseCodeAndStatusAndReceivedAtGreaterThanEqual(
+                            warehouseCode, Status.DELIVERED, receivedSince);
+            return new BranchSalesOrderKpiResponse(
+                    totalActiveCount, pendingBranchApprovalCount, pendingHqApprovalCount,
+                    pendingArrivalCount, recentReceivedCount);
         });
     }
 

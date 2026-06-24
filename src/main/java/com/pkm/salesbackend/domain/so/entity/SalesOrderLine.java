@@ -47,10 +47,21 @@ public class SalesOrderLine extends BaseTime {
     @Builder.Default
     private int fulfilledQuantity = 0;
 
+    // 라인 금액 — 단가 스냅샷 × 주문 수량. 생성·단가/수량 변경 시 recalculateAmount()로 갱신해 일관성을 유지한다.
+    @Column(nullable = false)
+    @Builder.Default
+    private Long lineAmount = 0L;
+
     public void applySnapshot(String name, int unitPrice, String unit) {
         this.nameSnapshot = name;
         this.unitPriceSnapshot = unitPrice;
         this.unitSnapshot = unit;
+        recalculateAmount();
+    }
+
+    /** 라인 금액 재계산 = 단가 스냅샷 × 주문 수량. 단가 미확정(null) 시 0으로 둔다. */
+    public void recalculateAmount() {
+        this.lineAmount = (long) (unitPriceSnapshot != null ? unitPriceSnapshot : 0) * this.quantity;
     }
 
     /** 입고 등록 시 전량 도착 가정 — 충족 수량을 주문 수량과 동일하게 채운다. */

@@ -80,6 +80,7 @@ public class SalesOrderMapper {
                 .unitSnapshot(entity.getUnitSnapshot())
                 .quantity(entity.getQuantity())
                 .fulfilledQuantity(entity.getFulfilledQuantity())
+                .lineAmount(entity.getLineAmount())
                 .createdAt(entity.getCreatedAt())
                 .updatedAt(entity.getUpdatedAt())
                 .build();
@@ -164,6 +165,7 @@ public class SalesOrderMapper {
                 e.getUnitSnapshot(),
                 e.getQuantity(),
                 e.getFulfilledQuantity(),
+                e.getLineAmount(),
                 stock != null
                         ? new SalesOrderDetailResponse.Line.Stock(
                                 stock.currentStock(), stock.availableStock(), stock.safetyStock(), stock.status())
@@ -211,7 +213,7 @@ public class SalesOrderMapper {
     /** 명시적 스냅샷으로 라인 엔티티 생성 — DRAFT 수정 시 기존 라인 스냅샷을 재사용하는 경로용. */
     public SalesOrderLine toSalesOrderLine(long lineNo, String sku, int quantity,
                                            String nameSnapshot, int unitPriceSnapshot, String unitSnapshot) {
-        return SalesOrderLine.builder()
+        SalesOrderLine line = SalesOrderLine.builder()
                 .lineNo(lineNo)
                 .sku(sku)
                 .nameSnapshot(nameSnapshot)
@@ -219,5 +221,7 @@ public class SalesOrderMapper {
                 .unitSnapshot(unitSnapshot)
                 .quantity(quantity)
                 .build();
+        line.recalculateAmount();   // 단가 스냅샷 × 수량으로 라인 금액 확정
+        return line;
     }
 }

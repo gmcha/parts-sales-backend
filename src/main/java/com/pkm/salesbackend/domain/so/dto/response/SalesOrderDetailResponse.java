@@ -62,6 +62,7 @@ public record SalesOrderDetailResponse(
             String unitSnapshot,
             Integer quantity,
             int fulfilledQuantity,
+            Long lineAmount,
             Stock stock,
             OffsetDateTime createdAt,
             OffsetDateTime updatedAt

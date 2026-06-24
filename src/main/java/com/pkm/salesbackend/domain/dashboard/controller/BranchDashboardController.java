@@ -20,18 +20,20 @@ public class BranchDashboardController {
     @Operation(
             summary = "지점 대시보드 할 일 목록 조회 [지점]",
             description = "지점 대시보드 할 일 카드 데이터를 반환한다(요청자 소속 지점 한정). "
-                    + "PENDING_APPROVAL=승인 대기(REQUESTED), DELAYED_ARRIVAL=도착 미확인(SHIPPED). "
-                    + "탭 카운트 2종과 요청 탭 상위 size건(대기 오래된 순)을 함께 준다. "
+                    + "PENDING_APPROVAL=승인 대기(DRAFT), DELAYED_ARRIVAL=도착 미확인(SHIPPED). "
+                    + "탭 카운트 2종과 요청 탭의 오프셋 페이지(content + page·size·totalElements·totalPages, 최신→오래된 순)를 함께 준다. "
                     + "캐시를 도입하지 않아 force=true는 지원하지 않는다(true면 400).")
     @GetMapping("/api/dashboard/branch/todos")
     public BranchTodoListResponse getBranchTodos(
             @Parameter(description = "할 일 탭. PENDING_APPROVAL(기본)·DELAYED_ARRIVAL")
             @RequestParam(required = false) String tab,
-            @Parameter(description = "항목 수. 기본 7, 1~20")
+            @Parameter(description = "페이지 번호(0부터). 기본 0")
+            @RequestParam(required = false) Integer page,
+            @Parameter(description = "페이지 크기. 기본 7, 1~20")
             @RequestParam(required = false) Integer size,
             @Parameter(description = "캐시 무시. 캐시 미도입이라 false만 허용(true면 400). 기본 false")
             @RequestParam(required = false) Boolean force) {
 
-        return branchDashboardService.getBranchTodos(tab, size, force);
+        return branchDashboardService.getBranchTodos(tab, page, size, force);
     }
 }

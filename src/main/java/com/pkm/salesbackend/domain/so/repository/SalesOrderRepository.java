@@ -45,10 +45,11 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
             String fromWarehouseCode, Status status, OffsetDateTime since);
 
     /**
-     * 특정 창고의 특정 상태 발주 목록. 정렬·건수 제한은 Pageable로 받는다.
-     * (지점 대시보드 할 일: 승인 대기=REQUESTED, 도착 미확인=SHIPPED를 대기 오래된 순으로 상위 N건)
+     * 특정 창고의 특정 상태 발주를 오프셋 페이지로 조회. 정렬·페이지 크기/번호는 Pageable로 받고,
+     * totalElements 계산용 count 쿼리는 Spring Data가 자동 발급한다.
+     * (지점 대시보드 할 일: 승인 대기=DRAFT, 도착 미확인=SHIPPED를 최신→오래된 순으로 페이지네이션)
      */
-    List<SalesOrder> findByFromWarehouseCodeAndStatus(
+    Page<SalesOrder> findByFromWarehouseCodeAndStatus(
             String fromWarehouseCode, Status status, Pageable pageable);
 
     /**

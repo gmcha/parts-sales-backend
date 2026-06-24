@@ -4,6 +4,7 @@ import com.pkm.salesbackend.domain.dashboard.dto.response.BranchTodoListResponse
 import com.pkm.salesbackend.domain.dashboard.dto.response.TodoTab;
 import com.pkm.salesbackend.domain.so.entity.SalesOrder;
 import com.pkm.salesbackend.global.config.TimeConfig;
+import org.springframework.data.domain.Page;
 import org.springframework.stereotype.Component;
 
 import java.time.OffsetDateTime;
@@ -24,21 +25,23 @@ public class DashboardMapper {
     public BranchTodoListResponse toBranchTodoListResponse(
             OffsetDateTime now, TodoTab tab,
             long pendingApprovalCount, long delayedArrivalCount,
-            List<SalesOrder> orders, Map<String, LineSummary> summaries) {
+            Page<SalesOrder> orders, Map<String, LineSummary> summaries) {
 
-        List<BranchTodoListResponse.Item> items = orders.stream()
+        List<BranchTodoListResponse.Item> content = orders.getContent().stream()
                 .map(o -> toItem(o, tab, summaries.get(o.getSoNumber()), now))
                 .toList();
 
         long totalCount = pendingApprovalCount + delayedArrivalCount;
         return new BranchTodoListResponse(
-                now, tab, totalCount, pendingApprovalCount, delayedArrivalCount, items);
+                now, tab, totalCount, pendingApprovalCount, delayedArrivalCount,
+                content, orders.getNumber(), orders.getSize(),
+                orders.getTotalElements(), orders.getTotalPages());
     }
 
     private BranchTodoListResponse.Item toItem(
             SalesOrder o, TodoTab tab, LineSummary summary, OffsetDateTime now) {
-        // 대기 기준 시각 — 승인 대기는 requested_at, 도착 미확인은 shipped_at. (해당 상태면 항상 채워져 있음)
-        OffsetDateTime since = tab == TodoTab.PENDING_APPROVAL ? o.getRequestedAt() : o.getShippedAt();
+        // 대기 기준 시각 — 승인 대기는 draft_at, 도착 미확인은 shipped_at. (해당 상태면 항상 채워져 있음)
+        OffsetDateTime since = tab == TodoTab.PENDING_APPROVAL ? o.getDraftAt() : o.getShippedAt();
         long quantity = summary != null ? summary.totalQuantity() : 0L;
         return new BranchTodoListResponse.Item(
                 o.getSoNumber(),

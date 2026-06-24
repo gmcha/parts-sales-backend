@@ -14,6 +14,7 @@ import com.pkm.salesbackend.domain.so.service.SalesUserGuard;
 import com.pkm.salesbackend.infrastructure.user.dto.UserInfo;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -52,13 +53,14 @@ public class BranchDashboardServiceImpl implements BranchDashboardService {
     }
 
     @Override
-    public BranchTodoListResponse getBranchTodos(String tabParam, Integer sizeParam, Boolean force) {
+    public BranchTodoListResponse getBranchTodos(String tabParam, Integer pageParam, Integer sizeParam, Boolean force) {
         // 0. 파라미터 검증 — 캐시 미도입이라 force=true 금지(호출 측이 안내 문구를 띄움).
         if (Boolean.TRUE.equals(force)) {
             throw new InvalidRequestException(
                     "force: 캐시를 도입하지 않아 강제 새로고침(force=true)을 지원하지 않습니다.");
         }
         TodoTab tab = parseTab(tabParam);
+        int page = resolvePage(pageParam);
         int size = resolveSize(sizeParam);
 
         // 1. 요청자 — 외부 호출(트랜잭션 밖). 지점 사용자(BRANCH_*)만, 자기 소속 창고로 한정.
@@ -67,21 +69,22 @@ public class BranchDashboardServiceImpl implements BranchDashboardService {
         String warehouseCode = userGuard.requireBranchWarehouse(
                 user, "소속 지점(창고)이 없는 사용자는 지점 대시보드를 조회할 수 없습니다.");
 
-        // 2. [읽기 tx] 탭 카운트 2종 + 요청 탭 상위 N건(대기 오래된 순) + 라인 요약 — 외부 호출 없음.
+        // 2. [읽기 tx] 탭 카운트 2종 + 요청 탭 오프셋 페이지(최신→오래된 순) + 라인 요약 — 외부 호출 없음.
         return readTx.execute(txStatus -> {
             long pendingApprovalCount = salesOrderRepository
-                    .countByFromWarehouseCodeAndStatus(warehouseCode, Status.REQUESTED);
+                    .countByFromWarehouseCodeAndStatus(warehouseCode, Status.DRAFT);
             long delayedArrivalCount = salesOrderRepository
                     .countByFromWarehouseCodeAndStatus(warehouseCode, Status.SHIPPED);
 
-            // 대기 오래된 순(기준 시각 ASC) — 가장 지연된 할 일이 위로. id를 tie-breaker로 결정적 순서 보장.
-            String sortField = tab == TodoTab.PENDING_APPROVAL ? "requestedAt" : "shippedAt";
-            Pageable top = PageRequest.of(0, size, Sort.by(Sort.Direction.ASC, sortField, "id"));
-            List<SalesOrder> orders = salesOrderRepository
-                    .findByFromWarehouseCodeAndStatus(warehouseCode, tab.status(), top);
+            // 최신→오래된 순(기준 시각 DESC) — 가장 최근 할 일이 위로, 가장 오래된(지연된) 할 일이 아래로.
+            // id를 tie-breaker(DESC)로 결정적 순서 보장 → 페이지 경계에서 중복·누락 방지.
+            String sortField = tab == TodoTab.PENDING_APPROVAL ? "draftAt" : "shippedAt";
+            Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, sortField, "id"));
+            Page<SalesOrder> orders = salesOrderRepository
+                    .findByFromWarehouseCodeAndStatus(warehouseCode, tab.status(), pageable);
 
             Map<String, LineSummary> summaries = loadLineSummaries(
-                    orders.stream().map(SalesOrder::getSoNumber).toList());
+                    orders.getContent().stream().map(SalesOrder::getSoNumber).toList());
 
             OffsetDateTime now = OffsetDateTime.now(clock);
             return dashboardMapper.toBranchTodoListResponse(
@@ -111,6 +114,14 @@ public class BranchDashboardServiceImpl implements BranchDashboardService {
             throw new InvalidRequestException(
                     "tab: must be one of [PENDING_APPROVAL, DELAYED_ARRIVAL]");
         }
+    }
+
+    private int resolvePage(Integer pageParam) {
+        int page = pageParam == null ? 0 : pageParam;
+        if (page < 0) {
+            throw new InvalidRequestException("page: 0 이상만 가능합니다.");
+        }
+        return page;
     }
 
     private int resolveSize(Integer sizeParam) {

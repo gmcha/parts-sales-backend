@@ -16,6 +16,7 @@ public record SalesOrderLineResponse(
         String unitSnapshot,
         Integer quantity,
         Integer fulfilledQuantity,
+        Long lineAmount,
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt
 ) {

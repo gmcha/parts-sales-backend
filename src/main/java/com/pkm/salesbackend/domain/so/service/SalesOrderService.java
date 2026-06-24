@@ -77,10 +77,11 @@ public interface SalesOrderService {
     HqSalesOrderKpiResponse getHqKpis();
 
     /**
-     * 지점(Branch) 화면 발주 KPI 3종 집계. 지점(BRANCH_*)만 조회 가능하며 자기 소속 창고 발주만 집계한다.
-     * 전체 발주 수(CANCELED·REJECTED 제외, DRAFT 포함)·승인 대기(REQUESTED)·도착 대기(SHIPPED).
+     * 지점(Branch) 화면 발주 KPI 3종 집계. 지점(BRANCH_*)과 ADMIN이 조회 가능하다.
+     * BRANCH_*는 본인 소속 창고로 한정(warehouseCode 무시), ADMIN은 warehouseCode로 지정한 지점을 집계(없으면 400).
+     * 그 외 역할은 403. 전체 발주 수(CANCELED·REJECTED 제외, DRAFT 포함)·승인 대기(REQUESTED)·도착 대기(SHIPPED).
      */
-    BranchSalesOrderKpiResponse getBranchKpis();
+    BranchSalesOrderKpiResponse getBranchKpis(String warehouseCode);
 
     /**
      * DRAFT 발주 요청 삭제. 지점(BRANCH_*)이 본인 소속 창고의 DRAFT를 삭제한다.

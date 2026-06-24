@@ -220,8 +220,9 @@ public class SalesOrderController {
 
     @Operation(
             summary = "본사 발주 KPI 조회 [본사]",
-            description = "본사(ADMIN·HQ_*) 화면 상단 발주 KPI 2종을 전 지점 전역 집계해 반환한다. "
-                    + "totalActiveCount=활성 발주 수(DRAFT·CANCELED·REJECTED 제외), pendingApprovalCount=승인 대기 수(REQUESTED).")
+            description = "본사(ADMIN·HQ_*) 화면 상단 발주 KPI 3종을 전 지점 전역 집계해 반환한다. "
+                    + "totalActiveCount=활성 발주 수(DRAFT·CANCELED·REJECTED 제외), pendingApprovalCount=승인 대기 수(REQUESTED), "
+                    + "recentRejectedCount=최근 7일 판매 거절 수(rejectedAt 기준).")
     @GetMapping("/api/sales-orders/kpis/hq")
     public HqSalesOrderKpiResponse getHqKpis() {
 
@@ -230,9 +231,10 @@ public class SalesOrderController {
 
     @Operation(
             summary = "지점 발주 KPI 조회 [지점]",
-            description = "지점(BRANCH_*) 화면 상단 발주 KPI 3종을 자기 소속 창고 발주만 집계해 반환한다. "
+            description = "지점(BRANCH_*) 화면 상단 발주 KPI 5종을 자기 소속 창고 발주만 집계해 반환한다. "
                     + "totalActiveCount=전체 발주 수(CANCELED·REJECTED 제외, DRAFT 포함), "
-                    + "pendingApprovalCount=승인 대기 수(REQUESTED), pendingArrivalCount=도착 대기 수(SHIPPED).")
+                    + "pendingBranchApprovalCount=지점 승인 대기 수(DRAFT), pendingHqApprovalCount=본사 승인 대기 수(REQUESTED), "
+                    + "pendingArrivalCount=도착 대기 수(SHIPPED), recentReceivedCount=최근 7일 입고 수(receivedAt 기준).")
     @GetMapping("/api/sales-orders/kpis/branches")
     public BranchSalesOrderKpiResponse getBranchKpis() {
 

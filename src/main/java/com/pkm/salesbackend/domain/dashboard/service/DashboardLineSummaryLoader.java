@@ -1,6 +1,6 @@
 package com.pkm.salesbackend.domain.dashboard.service;
 
-import com.pkm.salesbackend.domain.dashboard.mapper.DashboardMapper.LineSummary;
+import com.pkm.salesbackend.domain.dashboard.dto.LineSummary;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderLineRepository;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderLineSummaryView;
 import lombok.RequiredArgsConstructor;

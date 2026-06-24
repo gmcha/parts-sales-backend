@@ -1,5 +1,6 @@
 package com.pkm.salesbackend.domain.dashboard.mapper;
 
+import com.pkm.salesbackend.domain.dashboard.dto.LineSummary;
 import com.pkm.salesbackend.domain.dashboard.dto.response.BranchTodoListResponse;
 import com.pkm.salesbackend.domain.dashboard.dto.response.HqTodoListResponse;
 import com.pkm.salesbackend.domain.dashboard.dto.response.TodoItem;
@@ -20,9 +21,6 @@ import java.util.Map;
  */
 @Component
 public class DashboardMapper {
-
-    /** soNumber별 라인 요약 — 첫 부품명(첫 행)·라인 수·총수량. 서비스가 라인 프로젝션을 폴딩해 만든다. */
-    public record LineSummary(String firstName, int lineCount, long totalQuantity) {}
 
     public BranchTodoListResponse toBranchTodoListResponse(
             OffsetDateTime now, TodoTab tab,

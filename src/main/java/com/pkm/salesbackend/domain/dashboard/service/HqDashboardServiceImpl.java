@@ -1,8 +1,8 @@
 package com.pkm.salesbackend.domain.dashboard.service;
 
+import com.pkm.salesbackend.domain.dashboard.dto.LineSummary;
 import com.pkm.salesbackend.domain.dashboard.dto.response.HqTodoListResponse;
 import com.pkm.salesbackend.domain.dashboard.mapper.DashboardMapper;
-import com.pkm.salesbackend.domain.dashboard.mapper.DashboardMapper.LineSummary;
 import com.pkm.salesbackend.domain.so.entity.SalesOrder;
 import com.pkm.salesbackend.domain.so.entity.Status;
 import com.pkm.salesbackend.domain.so.exception.InvalidRequestException;

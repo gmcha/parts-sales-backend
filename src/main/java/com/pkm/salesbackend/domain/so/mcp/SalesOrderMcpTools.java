@@ -88,12 +88,15 @@ public class SalesOrderMcpTools {
     }
 
     @McpTool(
-            description = "지점(Branch) 발주 KPI 5종을 요청자 소속 창고 발주만 집계해 반환한다. 지점(BRANCH_*)만 조회 가능. "
+            description = "지점(Branch) 발주 KPI 5종을 집계해 반환한다. 지점(BRANCH_*)·ADMIN만 조회 가능. "
+                    + "BRANCH_*는 본인 소속 창고 한정(warehouseCode 무시), ADMIN은 warehouseCode로 지정한 지점을 집계(없으면 오류). "
                     + "totalActiveCount=전체 발주 수(CANCELED·REJECTED 제외, DRAFT 포함), "
                     + "pendingBranchApprovalCount=지점 승인 대기 수(DRAFT), pendingHqApprovalCount=본사 승인 대기 수(REQUESTED), "
                     + "pendingArrivalCount=도착 대기 수(SHIPPED), recentReceivedCount=최근 7일 입고 수(receivedAt 기준).",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, openWorldHint = false))
-    public BranchSalesOrderKpiResponse getBranchSalesOrderKpis() {
-        return salesOrderService.getBranchKpis();
+    public BranchSalesOrderKpiResponse getBranchSalesOrderKpis(
+            @McpToolParam(required = false, description = "조회 지점(창고) 코드. ADMIN은 필수, BRANCH_*는 본인 소속으로 강제되어 무시")
+            String warehouseCode) {
+        return salesOrderService.getBranchKpis(warehouseCode);
     }
 }

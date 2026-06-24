@@ -771,9 +771,10 @@ public class SalesOrderServiceImpl implements SalesOrderService {
      * 지점 발주 KPI의 집계 대상 지점(창고) 코드를 역할에 따라 해소한다.
      * <ul>
      *   <li>BRANCH_* — 본인 소속 창고(tenancyId)로 한정. warehouseCode 파라미터는 무시(타 지점 열람 차단).</li>
-     *   <li>ADMIN — 조회할 지점을 warehouseCode로 명시해야 한다(없으면 400).</li>
+     *   <li>ADMIN — 조회할 지점을 warehouseCode로 명시해야 한다(없으면 400). 존재·활성 창고인지 검증한다(없거나 비활성이면 422).</li>
      *   <li>그 외(HQ_MANAGER·HQ_STAFF 등) — 403.</li>
      * </ul>
+     * 외부 호출(User·Inventory)을 동반하므로 호출 측이 트랜잭션 밖에서 호출한다.
      */
     private String resolveBranchKpiWarehouseCode(UserInfo user, String warehouseCodeParam) {
         if (userGuard.isBranch(user)) {
@@ -786,7 +787,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 throw new InvalidRequestException(
                         "warehouseCode: ADMIN은 조회할 지점(창고) 코드를 지정해야 합니다.");
             }
-            return warehouseCodeParam.trim();
+            // 오타·존재하지 않는 코드가 0건으로 조용히 반환되지 않게, 발주 경로와 동일하게 존재·활성 검증.
+            return resolveActiveWarehouse(warehouseCodeParam.trim()).code();
         }
         throw new ForbiddenRoleException(
                 "지점 발주 KPI 조회는 지점 사용자 또는 ADMIN만 가능합니다.");

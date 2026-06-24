@@ -37,9 +37,9 @@ public class SalesActivityClientImpl implements SalesActivityClient {
     }
 
     @Override
-    public void recordItemMovement(SalesActivityAction action, String targetCode,
-                                   int quantity, Long itemId, String itemSku, String itemName) {
-        // 입출고 계열은 수량·부품 정보를 함께 보낸다(설계서: quantity는 입고/출고일 때만 유효·필수). SO 라인 단위 1건.
+    public void recordInbound(SalesActivityAction action, String targetCode,
+                              int quantity, Long itemId, String itemSku, String itemName) {
+        // 입고 계열은 수량·부품 정보를 함께 보낸다(설계서: quantity는 입고/출고일 때만 유효·필수). SO 라인 단위 1건.
         send(action, targetCode, new ActivityRecordRequest(
                 action.name(), quantity, itemId, itemSku, itemName, targetCode));
     }

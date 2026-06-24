@@ -1,6 +1,8 @@
 package com.pkm.salesbackend.domain.dashboard.mapper;
 
 import com.pkm.salesbackend.domain.dashboard.dto.response.BranchTodoListResponse;
+import com.pkm.salesbackend.domain.dashboard.dto.response.HqTodoListResponse;
+import com.pkm.salesbackend.domain.dashboard.dto.response.TodoItem;
 import com.pkm.salesbackend.domain.dashboard.dto.response.TodoTab;
 import com.pkm.salesbackend.domain.so.entity.SalesOrder;
 import com.pkm.salesbackend.global.config.TimeConfig;
@@ -27,8 +29,11 @@ public class DashboardMapper {
             long pendingApprovalCount, long delayedArrivalCount,
             Page<SalesOrder> orders, Map<String, LineSummary> summaries) {
 
-        List<BranchTodoListResponse.Item> content = orders.getContent().stream()
-                .map(o -> toItem(o, tab, summaries.get(o.getSoNumber()), now))
+        // 대기 기준 시각 — 승인 대기는 draft_at, 도착 미확인은 shipped_at. (해당 상태면 항상 채워져 있음)
+        List<TodoItem> content = orders.getContent().stream()
+                .map(o -> toItem(o,
+                        tab == TodoTab.PENDING_APPROVAL ? o.getDraftAt() : o.getShippedAt(),
+                        summaries.get(o.getSoNumber()), now))
                 .toList();
 
         long totalCount = pendingApprovalCount + delayedArrivalCount;
@@ -38,12 +43,24 @@ public class DashboardMapper {
                 orders.getTotalElements(), orders.getTotalPages());
     }
 
-    private BranchTodoListResponse.Item toItem(
-            SalesOrder o, TodoTab tab, LineSummary summary, OffsetDateTime now) {
-        // 대기 기준 시각 — 승인 대기는 draft_at, 도착 미확인은 shipped_at. (해당 상태면 항상 채워져 있음)
-        OffsetDateTime since = tab == TodoTab.PENDING_APPROVAL ? o.getDraftAt() : o.getShippedAt();
+    public HqTodoListResponse toHqTodoListResponse(
+            OffsetDateTime now, long branchApprovalCount,
+            Page<SalesOrder> orders, Map<String, LineSummary> summaries) {
+
+        // 대기 기준 시각 — 지점 승인 대기는 requested_at. (REQUESTED면 항상 채워져 있음)
+        List<TodoItem> content = orders.getContent().stream()
+                .map(o -> toItem(o, o.getRequestedAt(), summaries.get(o.getSoNumber()), now))
+                .toList();
+
+        return new HqTodoListResponse(
+                now, branchApprovalCount, content,
+                orders.getNumber(), orders.getSize(),
+                orders.getTotalElements(), orders.getTotalPages());
+    }
+
+    private TodoItem toItem(SalesOrder o, OffsetDateTime since, LineSummary summary, OffsetDateTime now) {
         long quantity = summary != null ? summary.totalQuantity() : 0L;
-        return new BranchTodoListResponse.Item(
+        return new TodoItem(
                 o.getSoNumber(),
                 o.getFromWarehouseName(),
                 itemSummary(summary),

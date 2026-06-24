@@ -7,8 +7,6 @@ import com.pkm.salesbackend.domain.dashboard.mapper.DashboardMapper.LineSummary;
 import com.pkm.salesbackend.domain.so.entity.SalesOrder;
 import com.pkm.salesbackend.domain.so.entity.Status;
 import com.pkm.salesbackend.domain.so.exception.InvalidRequestException;
-import com.pkm.salesbackend.domain.so.repository.SalesOrderLineRepository;
-import com.pkm.salesbackend.domain.so.repository.SalesOrderLineSummaryView;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderRepository;
 import com.pkm.salesbackend.domain.so.service.SalesUserGuard;
 import com.pkm.salesbackend.infrastructure.user.dto.UserInfo;
@@ -24,8 +22,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
-import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 @Service
@@ -38,7 +34,7 @@ public class BranchDashboardServiceImpl implements BranchDashboardService {
 
     private final Clock clock;
     private final SalesOrderRepository salesOrderRepository;
-    private final SalesOrderLineRepository salesOrderLineRepository;
+    private final DashboardLineSummaryLoader lineSummaryLoader;
     private final SalesUserGuard userGuard;
     private final DashboardMapper dashboardMapper;
     private final PlatformTransactionManager txManager;
@@ -83,27 +79,13 @@ public class BranchDashboardServiceImpl implements BranchDashboardService {
             Page<SalesOrder> orders = salesOrderRepository
                     .findByFromWarehouseCodeAndStatus(warehouseCode, tab.status(), pageable);
 
-            Map<String, LineSummary> summaries = loadLineSummaries(
+            Map<String, LineSummary> summaries = lineSummaryLoader.load(
                     orders.getContent().stream().map(SalesOrder::getSoNumber).toList());
 
             OffsetDateTime now = OffsetDateTime.now(clock);
             return dashboardMapper.toBranchTodoListResponse(
                     now, tab, pendingApprovalCount, delayedArrivalCount, orders, summaries);
         });
-    }
-
-    /** 상위 N건(≤20)의 라인을 1쿼리로 모아 soNumber별 요약(첫 부품명·라인 수·총수량)으로 폴딩 — N+1 회피. */
-    private Map<String, LineSummary> loadLineSummaries(List<String> soNumbers) {
-        if (soNumbers.isEmpty()) return Map.of();
-        Map<String, LineSummary> map = new HashMap<>();
-        // 프로젝션은 (soNumber, lineNo) 순 — 각 soNumber의 첫 행이 첫 부품(첫 부품명 유지).
-        for (SalesOrderLineSummaryView v : salesOrderLineRepository.findSummaryViews(soNumbers)) {
-            map.merge(v.getSoNumber(),
-                    new LineSummary(v.getNameSnapshot(), 1, v.getQuantity()),
-                    (cur, add) -> new LineSummary(
-                            cur.firstName(), cur.lineCount() + 1, cur.totalQuantity() + add.totalQuantity()));
-        }
-        return map;
     }
 
     private TodoTab parseTab(String tabParam) {

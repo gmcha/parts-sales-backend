@@ -709,11 +709,16 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             throw new ForbiddenRoleException("본사 권한이 필요합니다.");
         }
 
+        // 최근 7일 판매 거절 집계 기준: 현재시각 − 7일 (rejectedAt >= cutoff). 롤링 윈도.
+        OffsetDateTime rejectedSince = OffsetDateTime.now(clock).minusDays(7);
+
         // [읽기 tx] 집계 카운트만 — 외부 호출 없음.
         return readTx.execute(txStatus -> {
             long totalActiveCount = salesOrderRepository.countByStatusNotIn(KPI_INACTIVE_STATUSES);
             long pendingApprovalCount = salesOrderRepository.countByStatus(Status.REQUESTED);
-            return new HqSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount);
+            long recentRejectedCount = salesOrderRepository
+                    .countByStatusAndRejectedAtGreaterThanEqual(Status.REJECTED, rejectedSince);
+            return new HqSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount, recentRejectedCount);
         });
     }
 

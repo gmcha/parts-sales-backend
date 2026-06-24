@@ -79,8 +79,9 @@ public class SalesOrderMcpTools {
     }
 
     @McpTool(
-            description = "본사(HQ) 발주 KPI 2종을 전 지점 전역 집계해 반환한다. 본사(ADMIN·HQ_*)만 조회 가능. "
-                    + "totalActiveCount=활성 발주 수(DRAFT·CANCELED·REJECTED 제외), pendingApprovalCount=승인 대기 수(REQUESTED).",
+            description = "본사(HQ) 발주 KPI 3종을 전 지점 전역 집계해 반환한다. 본사(ADMIN·HQ_*)만 조회 가능. "
+                    + "totalActiveCount=활성 발주 수(DRAFT·CANCELED·REJECTED 제외), pendingApprovalCount=승인 대기 수(REQUESTED), "
+                    + "recentRejectedCount=최근 7일 판매 거절 수(rejectedAt 기준).",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, openWorldHint = false))
     public HqSalesOrderKpiResponse getHqSalesOrderKpis() {
         return salesOrderService.getHqKpis();

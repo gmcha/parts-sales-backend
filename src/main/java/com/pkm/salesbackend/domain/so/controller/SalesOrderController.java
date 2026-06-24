@@ -220,8 +220,9 @@ public class SalesOrderController {
 
     @Operation(
             summary = "본사 발주 KPI 조회 [본사]",
-            description = "본사(ADMIN·HQ_*) 화면 상단 발주 KPI 2종을 전 지점 전역 집계해 반환한다. "
-                    + "totalActiveCount=활성 발주 수(DRAFT·CANCELED·REJECTED 제외), pendingApprovalCount=승인 대기 수(REQUESTED).")
+            description = "본사(ADMIN·HQ_*) 화면 상단 발주 KPI 3종을 전 지점 전역 집계해 반환한다. "
+                    + "totalActiveCount=활성 발주 수(DRAFT·CANCELED·REJECTED 제외), pendingApprovalCount=승인 대기 수(REQUESTED), "
+                    + "recentRejectedCount=최근 7일 판매 거절 수(rejectedAt 기준).")
     @GetMapping("/api/sales-orders/kpis/hq")
     public HqSalesOrderKpiResponse getHqKpis() {
 

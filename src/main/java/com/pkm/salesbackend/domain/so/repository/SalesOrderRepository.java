@@ -53,6 +53,13 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
             String fromWarehouseCode, Status status, Pageable pageable);
 
     /**
+     * 전 지점 특정 상태 발주를 오프셋 페이지로 조회. 정렬·페이지 크기/번호는 Pageable로 받고,
+     * totalElements 계산용 count 쿼리는 Spring Data가 자동 발급한다.
+     * (본사 대시보드 할 일: 지점 승인 대기=REQUESTED를 최신→오래된 순으로 페이지네이션)
+     */
+    Page<SalesOrder> findByStatus(Status status, Pageable pageable);
+
+    /**
      * 발주 요청 목록 검색.
      *
      * <p>선택 조건은 "파라미터가 null이면 그 조건을 무시"하는 방식으로 처리한다

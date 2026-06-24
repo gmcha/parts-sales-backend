@@ -1,14 +1,13 @@
 package com.pkm.salesbackend.domain.dashboard.service;
 
+import com.pkm.salesbackend.domain.dashboard.dto.LineSummary;
 import com.pkm.salesbackend.domain.dashboard.dto.response.BranchTodoListResponse;
 import com.pkm.salesbackend.domain.dashboard.dto.response.TodoTab;
 import com.pkm.salesbackend.domain.dashboard.mapper.DashboardMapper;
-import com.pkm.salesbackend.domain.dashboard.mapper.DashboardMapper.LineSummary;
 import com.pkm.salesbackend.domain.so.entity.SalesOrder;
 import com.pkm.salesbackend.domain.so.entity.Status;
+import com.pkm.salesbackend.domain.so.exception.ForbiddenRoleException;
 import com.pkm.salesbackend.domain.so.exception.InvalidRequestException;
-import com.pkm.salesbackend.domain.so.repository.SalesOrderLineRepository;
-import com.pkm.salesbackend.domain.so.repository.SalesOrderLineSummaryView;
 import com.pkm.salesbackend.domain.so.repository.SalesOrderRepository;
 import com.pkm.salesbackend.domain.so.service.SalesUserGuard;
 import com.pkm.salesbackend.infrastructure.user.dto.UserInfo;
@@ -24,8 +23,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
-import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 @Service
@@ -38,7 +35,7 @@ public class BranchDashboardServiceImpl implements BranchDashboardService {
 
     private final Clock clock;
     private final SalesOrderRepository salesOrderRepository;
-    private final SalesOrderLineRepository salesOrderLineRepository;
+    private final DashboardLineSummaryLoader lineSummaryLoader;
     private final SalesUserGuard userGuard;
     private final DashboardMapper dashboardMapper;
     private final PlatformTransactionManager txManager;
@@ -53,7 +50,8 @@ public class BranchDashboardServiceImpl implements BranchDashboardService {
     }
 
     @Override
-    public BranchTodoListResponse getBranchTodos(String tabParam, Integer pageParam, Integer sizeParam, Boolean force) {
+    public BranchTodoListResponse getBranchTodos(
+            String tabParam, String warehouseCodeParam, Integer pageParam, Integer sizeParam, Boolean force) {
         // 0. 파라미터 검증 — 캐시 미도입이라 force=true 금지(호출 측이 안내 문구를 띄움).
         if (Boolean.TRUE.equals(force)) {
             throw new InvalidRequestException(
@@ -63,11 +61,10 @@ public class BranchDashboardServiceImpl implements BranchDashboardService {
         int page = resolvePage(pageParam);
         int size = resolveSize(sizeParam);
 
-        // 1. 요청자 — 외부 호출(트랜잭션 밖). 지점 사용자(BRANCH_*)만, 자기 소속 창고로 한정.
+        // 1. 요청자 — 외부 호출(트랜잭션 밖). 조회 대상 지점(창고)을 역할에 따라 해소한다.
         //    role/tenancyId null 등 외부 데이터 결함은 가드가 4xx(403)로 fail-fast 한다(5xx 차단).
-        UserInfo user = userGuard.requireBranchUser("지점 대시보드 할 일 조회는 지점 사용자만 가능합니다.");
-        String warehouseCode = userGuard.requireBranchWarehouse(
-                user, "소속 지점(창고)이 없는 사용자는 지점 대시보드를 조회할 수 없습니다.");
+        UserInfo user = userGuard.currentUser();
+        String warehouseCode = resolveWarehouseCode(user, warehouseCodeParam);
 
         // 2. [읽기 tx] 탭 카운트 2종 + 요청 탭 오프셋 페이지(최신→오래된 순) + 라인 요약 — 외부 호출 없음.
         return readTx.execute(txStatus -> {
@@ -83,7 +80,7 @@ public class BranchDashboardServiceImpl implements BranchDashboardService {
             Page<SalesOrder> orders = salesOrderRepository
                     .findByFromWarehouseCodeAndStatus(warehouseCode, tab.status(), pageable);
 
-            Map<String, LineSummary> summaries = loadLineSummaries(
+            Map<String, LineSummary> summaries = lineSummaryLoader.load(
                     orders.getContent().stream().map(SalesOrder::getSoNumber).toList());
 
             OffsetDateTime now = OffsetDateTime.now(clock);
@@ -92,18 +89,28 @@ public class BranchDashboardServiceImpl implements BranchDashboardService {
         });
     }
 
-    /** 상위 N건(≤20)의 라인을 1쿼리로 모아 soNumber별 요약(첫 부품명·라인 수·총수량)으로 폴딩 — N+1 회피. */
-    private Map<String, LineSummary> loadLineSummaries(List<String> soNumbers) {
-        if (soNumbers.isEmpty()) return Map.of();
-        Map<String, LineSummary> map = new HashMap<>();
-        // 프로젝션은 (soNumber, lineNo) 순 — 각 soNumber의 첫 행이 첫 부품(첫 부품명 유지).
-        for (SalesOrderLineSummaryView v : salesOrderLineRepository.findSummaryViews(soNumbers)) {
-            map.merge(v.getSoNumber(),
-                    new LineSummary(v.getNameSnapshot(), 1, v.getQuantity()),
-                    (cur, add) -> new LineSummary(
-                            cur.firstName(), cur.lineCount() + 1, cur.totalQuantity() + add.totalQuantity()));
+    /**
+     * 조회 대상 지점(창고) 코드를 역할에 따라 해소한다.
+     * <ul>
+     *   <li>BRANCH_* — 본인 소속 창고(tenancyId)로 한정. warehouseCode 파라미터는 무시(타 지점 열람 차단).</li>
+     *   <li>ADMIN — 조회할 지점을 warehouseCode로 명시해야 한다(없으면 400).</li>
+     *   <li>그 외(HQ_MANAGER·HQ_STAFF 등) — 403.</li>
+     * </ul>
+     */
+    private String resolveWarehouseCode(UserInfo user, String warehouseCodeParam) {
+        if (userGuard.isBranch(user)) {
+            return userGuard.requireBranchWarehouse(
+                    user, "소속 지점(창고)이 없는 사용자는 지점 대시보드를 조회할 수 없습니다.");
         }
-        return map;
+        if ("ADMIN".equals(user.role())) {
+            if (warehouseCodeParam == null || warehouseCodeParam.isBlank()) {
+                throw new InvalidRequestException(
+                        "warehouseCode: ADMIN은 조회할 지점(창고) 코드를 지정해야 합니다.");
+            }
+            return warehouseCodeParam.trim();
+        }
+        throw new ForbiddenRoleException(
+                "지점 대시보드 할 일 조회는 지점 사용자 또는 ADMIN만 가능합니다.");
     }
 
     private TodoTab parseTab(String tabParam) {

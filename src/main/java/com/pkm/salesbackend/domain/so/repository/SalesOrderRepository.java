@@ -34,6 +34,10 @@ public interface SalesOrderRepository extends JpaRepository<SalesOrder, Long> {
     /** 특정 상태이면서 rejectedAt이 기준 시각 이후인 발주 건수. (본사 KPI: 최근 7일 판매 거절=REJECTED) */
     long countByStatusAndRejectedAtGreaterThanEqual(Status status, OffsetDateTime since);
 
+    /** 특정 창고의 특정 상태이면서 rejectedAt이 기준 시각 이후인 발주 건수. (본사 KPI 지점 스코프: 최근 7일 판매 거절=REJECTED) */
+    long countByFromWarehouseCodeAndStatusAndRejectedAtGreaterThanEqual(
+            String fromWarehouseCode, Status status, OffsetDateTime since);
+
     /** 특정 상태이면서 receivedAt이 기준 시각 이후인 발주 건수. (지점 KPI 전체 집계: 최근 7일 입고=DELIVERED) */
     long countByStatusAndReceivedAtGreaterThanEqual(Status status, OffsetDateTime since);
 

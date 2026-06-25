@@ -719,24 +719,51 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     }
 
     @Override
-    public HqSalesOrderKpiResponse getHqKpis() {
-        // 본사(ADMIN·HQ_*)만 조회 가능. 전 지점 전역 집계.
+    public HqSalesOrderKpiResponse getHqKpis(String warehouseCodeParam) {
+        // 본사(ADMIN·HQ_*)만 조회 가능.
         UserInfo user = userGuard.currentUser();   // 외부 호출, 트랜잭션 밖
         if (!userGuard.isHq(user)) {
             throw new ForbiddenRoleException("본사 권한이 필요합니다.");
         }
+        // 조회 스코프 해소 — 없음/공백·ALL이면 전 지점 전역(null), 특정 코드면 존재·활성 검증 후 그 창고로 한정.
+        String warehouseCode = resolveHqKpiWarehouseCode(warehouseCodeParam);   // 외부 호출(Inventory) 가능, 트랜잭션 밖
 
         // 최근 7일 판매 거절 집계 기준: 현재시각 − 7일 (rejectedAt >= cutoff). 롤링 윈도.
         OffsetDateTime rejectedSince = OffsetDateTime.now(clock).minusDays(7);
 
         // [읽기 tx] 집계 카운트만 — 외부 호출 없음.
+        boolean allWarehouses = warehouseCode == null;
         return readTx.execute(txStatus -> {
-            long totalActiveCount = salesOrderRepository.countByStatusNotIn(KPI_INACTIVE_STATUSES);
-            long pendingApprovalCount = salesOrderRepository.countByStatus(Status.REQUESTED);
-            long recentRejectedCount = salesOrderRepository
-                    .countByStatusAndRejectedAtGreaterThanEqual(Status.REJECTED, rejectedSince);
+            long totalActiveCount = allWarehouses
+                    ? salesOrderRepository.countByStatusNotIn(KPI_INACTIVE_STATUSES)
+                    : salesOrderRepository.countByFromWarehouseCodeAndStatusNotIn(warehouseCode, KPI_INACTIVE_STATUSES);
+            long pendingApprovalCount = allWarehouses
+                    ? salesOrderRepository.countByStatus(Status.REQUESTED)
+                    : salesOrderRepository.countByFromWarehouseCodeAndStatus(warehouseCode, Status.REQUESTED);
+            long recentRejectedCount = allWarehouses
+                    ? salesOrderRepository.countByStatusAndRejectedAtGreaterThanEqual(Status.REJECTED, rejectedSince)
+                    : salesOrderRepository.countByFromWarehouseCodeAndStatusAndRejectedAtGreaterThanEqual(
+                            warehouseCode, Status.REJECTED, rejectedSince);
             return new HqSalesOrderKpiResponse(totalActiveCount, pendingApprovalCount, recentRejectedCount);
         });
+    }
+
+    /**
+     * 본사 발주 KPI의 집계 대상 창고 코드를 해소한다(본사 역할 검증은 호출 측에서 이미 끝남).
+     * <ul>
+     *   <li>없음/공백 또는 'ALL'(대소문자 무시) — 전 지점 전역 집계를 뜻하며 {@code null}을 반환한다.</li>
+     *   <li>특정 코드 — 오타·존재하지 않는 코드가 0건으로 조용히 반환되지 않게 존재·활성 창고인지 검증한다(없거나 비활성이면 422).</li>
+     * </ul>
+     * 외부 호출(Inventory)을 동반하므로 호출 측이 트랜잭션 밖에서 호출한다.
+     *
+     * @return 집계 대상 창고 코드. 전체(ALL)·미지정 모드면 {@code null}(전 지점 합산).
+     */
+    private String resolveHqKpiWarehouseCode(String warehouseCodeParam) {
+        if (warehouseCodeParam == null || warehouseCodeParam.isBlank()
+                || ALL_WAREHOUSES_CODE.equalsIgnoreCase(warehouseCodeParam.trim())) {
+            return null;
+        }
+        return resolveActiveWarehouse(warehouseCodeParam.trim()).code();
     }
 
     @Override
@@ -803,7 +830,7 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             }
             String trimmed = warehouseCodeParam.trim();
             // ADMIN 전용 — 'ALL'이면 특정 지점 검증 없이 전 지점 합산 모드(null 반환).
-            if (BRANCH_KPI_ALL_WAREHOUSES.equalsIgnoreCase(trimmed)) {
+            if (ALL_WAREHOUSES_CODE.equalsIgnoreCase(trimmed)) {
                 return null;
             }
             // 오타·존재하지 않는 코드가 0건으로 조용히 반환되지 않게, 발주 경로와 동일하게 존재·활성 검증.
@@ -893,8 +920,8 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     // 지점 KPI 전체 발주 집계에서 제외할 상태 (본사와 달리 DRAFT는 포함).
     private static final List<Status> BRANCH_KPI_INACTIVE_STATUSES = List.of(Status.CANCELED, Status.REJECTED);
 
-    /** ADMIN이 지점 KPI를 전 지점 합산으로 조회하려고 보내는 warehouseCode 센티넬(대소문자 무시). */
-    private static final String BRANCH_KPI_ALL_WAREHOUSES = "ALL";
+    /** KPI를 전 지점 합산으로 조회하려고 보내는 warehouseCode 센티넬(대소문자 무시) — 지점·본사 KPI 공용. */
+    private static final String ALL_WAREHOUSES_CODE = "ALL";
     private static final List<Status> HQ_HIDDEN_STATUSES = List.of(Status.DRAFT, Status.CANCELED);
     private static final int MAX_PAGE_SIZE = 100;   // 목록 페이지 크기 상한(웹 ?size=·MCP 공통 클램프). McpPaging.MAX_LIMIT과 동일.
 

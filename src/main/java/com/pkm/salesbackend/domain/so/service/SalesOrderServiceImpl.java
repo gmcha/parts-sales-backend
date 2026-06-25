@@ -750,6 +750,18 @@ public class SalesOrderServiceImpl implements SalesOrderService {
 
         // [읽기 tx] 집계 카운트만 — 외부 호출 없음.
         return readTx.execute(txStatus -> {
+            // warehouseCode == null → ADMIN '전체' 모드: 창고 한정 없이 전 지점 합산.
+            if (warehouseCode == null) {
+                long totalActiveCount = salesOrderRepository.countByStatusNotIn(BRANCH_KPI_INACTIVE_STATUSES);
+                long pendingBranchApprovalCount = salesOrderRepository.countByStatus(Status.DRAFT);
+                long pendingHqApprovalCount = salesOrderRepository.countByStatus(Status.REQUESTED);
+                long pendingArrivalCount = salesOrderRepository.countByStatus(Status.SHIPPED);
+                long recentReceivedCount = salesOrderRepository
+                        .countByStatusAndReceivedAtGreaterThanEqual(Status.DELIVERED, receivedSince);
+                return new BranchSalesOrderKpiResponse(
+                        totalActiveCount, pendingBranchApprovalCount, pendingHqApprovalCount,
+                        pendingArrivalCount, recentReceivedCount);
+            }
             long totalActiveCount = salesOrderRepository
                     .countByFromWarehouseCodeAndStatusNotIn(warehouseCode, BRANCH_KPI_INACTIVE_STATUSES);
             long pendingBranchApprovalCount = salesOrderRepository
@@ -771,10 +783,12 @@ public class SalesOrderServiceImpl implements SalesOrderService {
      * 지점 발주 KPI의 집계 대상 지점(창고) 코드를 역할에 따라 해소한다.
      * <ul>
      *   <li>BRANCH_* — 본인 소속 창고(tenancyId)로 한정. warehouseCode 파라미터는 무시(타 지점 열람 차단).</li>
-     *   <li>ADMIN — 조회할 지점을 warehouseCode로 명시해야 한다(없으면 400). 존재·활성 창고인지 검증한다(없거나 비활성이면 422).</li>
+     *   <li>ADMIN — 조회할 지점을 warehouseCode로 명시해야 한다(없으면 400). 'ALL'(대소문자 무시)이면 전 지점 합산을 뜻하며 {@code null}을 반환한다. 그 외에는 존재·활성 창고인지 검증한다(없거나 비활성이면 422).</li>
      *   <li>그 외(HQ_MANAGER·HQ_STAFF 등) — 403.</li>
      * </ul>
      * 외부 호출(User·Inventory)을 동반하므로 호출 측이 트랜잭션 밖에서 호출한다.
+     *
+     * @return 집계 대상 창고 코드. ADMIN '전체'(ALL) 모드면 {@code null}(전 지점 합산).
      */
     private String resolveBranchKpiWarehouseCode(UserInfo user, String warehouseCodeParam) {
         if (userGuard.isBranch(user)) {
@@ -787,8 +801,13 @@ public class SalesOrderServiceImpl implements SalesOrderService {
                 throw new InvalidRequestException(
                         "warehouseCode: ADMIN은 조회할 지점(창고) 코드를 지정해야 합니다.");
             }
+            String trimmed = warehouseCodeParam.trim();
+            // ADMIN 전용 — 'ALL'이면 특정 지점 검증 없이 전 지점 합산 모드(null 반환).
+            if (BRANCH_KPI_ALL_WAREHOUSES.equalsIgnoreCase(trimmed)) {
+                return null;
+            }
             // 오타·존재하지 않는 코드가 0건으로 조용히 반환되지 않게, 발주 경로와 동일하게 존재·활성 검증.
-            return resolveActiveWarehouse(warehouseCodeParam.trim()).code();
+            return resolveActiveWarehouse(trimmed).code();
         }
         throw new ForbiddenRoleException(
                 "지점 발주 KPI 조회는 지점 사용자 또는 ADMIN만 가능합니다.");
@@ -873,6 +892,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
     private static final List<Status> KPI_INACTIVE_STATUSES = List.of(Status.DRAFT, Status.CANCELED, Status.REJECTED);
     // 지점 KPI 전체 발주 집계에서 제외할 상태 (본사와 달리 DRAFT는 포함).
     private static final List<Status> BRANCH_KPI_INACTIVE_STATUSES = List.of(Status.CANCELED, Status.REJECTED);
+
+    /** ADMIN이 지점 KPI를 전 지점 합산으로 조회하려고 보내는 warehouseCode 센티넬(대소문자 무시). */
+    private static final String BRANCH_KPI_ALL_WAREHOUSES = "ALL";
     private static final List<Status> HQ_HIDDEN_STATUSES = List.of(Status.DRAFT, Status.CANCELED);
     private static final int MAX_PAGE_SIZE = 100;   // 목록 페이지 크기 상한(웹 ?size=·MCP 공통 클램프). McpPaging.MAX_LIMIT과 동일.
 

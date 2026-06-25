@@ -20,7 +20,7 @@ public class BranchDashboardController {
     @Operation(
             summary = "지점 대시보드 할 일 목록 조회 [지점·ADMIN]",
             description = "지점 대시보드 할 일 카드 데이터를 반환한다. BRANCH_*는 본인 소속 지점 한정, "
-                    + "ADMIN은 warehouseCode로 지정한 지점을 조회한다(그 외 역할은 403). "
+                    + "ADMIN은 warehouseCode로 지정한 지점을 조회하며, warehouseCode=ALL(대소문자 무시)이면 전 지점을 합산해 반환한다(그 외 역할은 403). "
                     + "PENDING_APPROVAL=승인 대기(DRAFT), DELAYED_ARRIVAL=도착 미확인(SHIPPED). "
                     + "탭 카운트 2종과 요청 탭의 오프셋 페이지(content + page·size·totalElements·totalPages, 최신→오래된 순)를 함께 준다. "
                     + "캐시를 도입하지 않아 force=true는 지원하지 않는다(true면 400).")
@@ -28,7 +28,7 @@ public class BranchDashboardController {
     public BranchTodoListResponse getBranchTodos(
             @Parameter(description = "할 일 탭. PENDING_APPROVAL(기본)·DELAYED_ARRIVAL")
             @RequestParam(required = false) String tab,
-            @Parameter(description = "조회 지점(창고) 코드. ADMIN은 필수(없으면 400), BRANCH_*는 본인 소속으로 강제되어 무시")
+            @Parameter(description = "조회 지점(창고) 코드. ADMIN은 필수(없으면 400), ALL이면 전 지점 합산, BRANCH_*는 본인 소속으로 강제되어 무시")
             @RequestParam(required = false) String warehouseCode,
             @Parameter(description = "페이지 번호(0부터). 기본 0")
             @RequestParam(required = false) Integer page,

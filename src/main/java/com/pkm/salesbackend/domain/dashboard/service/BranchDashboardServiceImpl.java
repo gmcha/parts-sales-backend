@@ -33,6 +33,9 @@ public class BranchDashboardServiceImpl implements BranchDashboardService {
     private static final int DEFAULT_SIZE = 7;
     private static final int MAX_SIZE = 20;
 
+    /** ADMIN이 할 일을 전 지점 합산으로 조회하려고 보내는 warehouseCode 센티넬(대소문자 무시). */
+    private static final String ALL_WAREHOUSES = "ALL";
+
     private final Clock clock;
     private final SalesOrderRepository salesOrderRepository;
     private final DashboardLineSummaryLoader lineSummaryLoader;
@@ -67,18 +70,23 @@ public class BranchDashboardServiceImpl implements BranchDashboardService {
         String warehouseCode = resolveWarehouseCode(user, warehouseCodeParam);
 
         // 2. [읽기 tx] 탭 카운트 2종 + 요청 탭 오프셋 페이지(최신→오래된 순) + 라인 요약 — 외부 호출 없음.
+        //    warehouseCode == null → ADMIN '전체' 모드: 창고 한정 없이 전 지점 합산.
+        boolean allWarehouses = warehouseCode == null;
         return readTx.execute(txStatus -> {
-            long pendingApprovalCount = salesOrderRepository
-                    .countByFromWarehouseCodeAndStatus(warehouseCode, Status.DRAFT);
-            long delayedArrivalCount = salesOrderRepository
-                    .countByFromWarehouseCodeAndStatus(warehouseCode, Status.SHIPPED);
+            long pendingApprovalCount = allWarehouses
+                    ? salesOrderRepository.countByStatus(Status.DRAFT)
+                    : salesOrderRepository.countByFromWarehouseCodeAndStatus(warehouseCode, Status.DRAFT);
+            long delayedArrivalCount = allWarehouses
+                    ? salesOrderRepository.countByStatus(Status.SHIPPED)
+                    : salesOrderRepository.countByFromWarehouseCodeAndStatus(warehouseCode, Status.SHIPPED);
 
             // 최신→오래된 순(기준 시각 DESC) — 가장 최근 할 일이 위로, 가장 오래된(지연된) 할 일이 아래로.
             // id를 tie-breaker(DESC)로 결정적 순서 보장 → 페이지 경계에서 중복·누락 방지.
             String sortField = tab == TodoTab.PENDING_APPROVAL ? "draftAt" : "shippedAt";
             Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, sortField, "id"));
-            Page<SalesOrder> orders = salesOrderRepository
-                    .findByFromWarehouseCodeAndStatus(warehouseCode, tab.status(), pageable);
+            Page<SalesOrder> orders = allWarehouses
+                    ? salesOrderRepository.findByStatus(tab.status(), pageable)
+                    : salesOrderRepository.findByFromWarehouseCodeAndStatus(warehouseCode, tab.status(), pageable);
 
             Map<String, LineSummary> summaries = lineSummaryLoader.load(
                     orders.getContent().stream().map(SalesOrder::getSoNumber).toList());
@@ -93,9 +101,11 @@ public class BranchDashboardServiceImpl implements BranchDashboardService {
      * 조회 대상 지점(창고) 코드를 역할에 따라 해소한다.
      * <ul>
      *   <li>BRANCH_* — 본인 소속 창고(tenancyId)로 한정. warehouseCode 파라미터는 무시(타 지점 열람 차단).</li>
-     *   <li>ADMIN — 조회할 지점을 warehouseCode로 명시해야 한다(없으면 400).</li>
+     *   <li>ADMIN — 조회할 지점을 warehouseCode로 명시해야 한다(없으면 400). 'ALL'(대소문자 무시)이면 전 지점 합산을 뜻하며 {@code null}을 반환한다.</li>
      *   <li>그 외(HQ_MANAGER·HQ_STAFF 등) — 403.</li>
      * </ul>
+     *
+     * @return 집계 대상 창고 코드. ADMIN '전체'(ALL) 모드면 {@code null}(전 지점 합산).
      */
     private String resolveWarehouseCode(UserInfo user, String warehouseCodeParam) {
         if (userGuard.isBranch(user)) {
@@ -107,7 +117,12 @@ public class BranchDashboardServiceImpl implements BranchDashboardService {
                 throw new InvalidRequestException(
                         "warehouseCode: ADMIN은 조회할 지점(창고) 코드를 지정해야 합니다.");
             }
-            return warehouseCodeParam.trim();
+            String trimmed = warehouseCodeParam.trim();
+            // ADMIN 전용 — 'ALL'이면 특정 지점 한정 없이 전 지점 합산 모드(null 반환).
+            if (ALL_WAREHOUSES.equalsIgnoreCase(trimmed)) {
+                return null;
+            }
+            return trimmed;
         }
         throw new ForbiddenRoleException(
                 "지점 대시보드 할 일 조회는 지점 사용자 또는 ADMIN만 가능합니다.");

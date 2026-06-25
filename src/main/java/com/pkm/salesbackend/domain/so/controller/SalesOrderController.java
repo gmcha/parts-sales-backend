@@ -232,13 +232,13 @@ public class SalesOrderController {
     @Operation(
             summary = "지점 발주 KPI 조회 [지점·ADMIN]",
             description = "지점 화면 상단 발주 KPI 5종을 집계해 반환한다. BRANCH_*는 본인 소속 창고 한정, "
-                    + "ADMIN은 warehouseCode로 지정한 지점을 조회한다(그 외 역할은 403). "
+                    + "ADMIN은 warehouseCode로 지정한 지점을 조회하며, warehouseCode=ALL(대소문자 무시)이면 전 지점을 합산해 반환한다(그 외 역할은 403). "
                     + "totalActiveCount=전체 발주 수(CANCELED·REJECTED 제외, DRAFT 포함), "
                     + "pendingBranchApprovalCount=지점 승인 대기 수(DRAFT), pendingHqApprovalCount=본사 승인 대기 수(REQUESTED), "
                     + "pendingArrivalCount=도착 대기 수(SHIPPED), recentReceivedCount=최근 7일 입고 수(receivedAt 기준).")
     @GetMapping("/api/sales-orders/kpis/branches")
     public BranchSalesOrderKpiResponse getBranchKpis(
-            @Parameter(description = "조회 지점(창고) 코드. ADMIN은 필수(없으면 400), BRANCH_*는 본인 소속으로 강제되어 무시")
+            @Parameter(description = "조회 지점(창고) 코드. ADMIN은 필수(없으면 400), ALL이면 전 지점 합산, BRANCH_*는 본인 소속으로 강제되어 무시")
             @RequestParam(required = false) String warehouseCode) {
 
         return salesOrderService.getBranchKpis(warehouseCode);

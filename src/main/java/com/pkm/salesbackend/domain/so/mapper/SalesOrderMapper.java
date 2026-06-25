@@ -95,6 +95,7 @@ public class SalesOrderMapper {
                 o.getRequestedAt(),
                 itemCount,
                 totalQuantity,
+                o.getTotalAmount(),
                 o.getStatus()
         );
     }

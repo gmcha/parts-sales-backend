@@ -15,6 +15,7 @@ public record SalesOrderListResponse(
         OffsetDateTime requestedAt,
         long itemCount,
         long totalQuantity,
+        long totalAmount,
         Status status
 ) {
 }

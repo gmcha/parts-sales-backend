@@ -84,7 +84,8 @@ public class SalesOrderMcpTools {
                     + "recentRejectedCount=최근 7일 판매 거절 수(rejectedAt 기준).",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, openWorldHint = false))
     public HqSalesOrderKpiResponse getHqSalesOrderKpis() {
-        return salesOrderService.getHqKpis();
+        // MCP는 전 지점 전역 집계 의도 — warehouseCode 없이(null) 호출.
+        return salesOrderService.getHqKpis(null);
     }
 
     @McpTool(

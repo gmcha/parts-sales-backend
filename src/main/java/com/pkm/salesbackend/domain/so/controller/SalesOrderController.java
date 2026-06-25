@@ -220,13 +220,16 @@ public class SalesOrderController {
 
     @Operation(
             summary = "본사 발주 KPI 조회 [본사]",
-            description = "본사(ADMIN·HQ_*) 화면 상단 발주 KPI 3종을 전 지점 전역 집계해 반환한다. "
+            description = "본사(ADMIN·HQ_*) 화면 상단 발주 KPI 3종을 반환한다. "
+                    + "warehouseCode 미지정·ALL(대소문자 무시)이면 전 지점 전역 집계, 특정 창고 코드면 해당 창고(fromWarehouseCode) 한정 집계(없거나 비활성 코드면 422). "
                     + "totalActiveCount=활성 발주 수(DRAFT·CANCELED·REJECTED 제외), pendingApprovalCount=승인 대기 수(REQUESTED), "
                     + "recentRejectedCount=최근 7일 판매 거절 수(rejectedAt 기준).")
     @GetMapping("/api/sales-orders/kpis/hq")
-    public HqSalesOrderKpiResponse getHqKpis() {
+    public HqSalesOrderKpiResponse getHqKpis(
+            @Parameter(description = "집계 대상 창고 코드. 미지정·ALL이면 전 지점 전역 집계, 특정 코드면 그 창고 한정")
+            @RequestParam(required = false) String warehouseCode) {
 
-        return salesOrderService.getHqKpis();
+        return salesOrderService.getHqKpis(warehouseCode);
     }
 
     @Operation(

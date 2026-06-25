@@ -568,10 +568,9 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             return replay.get();
         }
         try {
-            SalesOrderResponse approved = doApprove(user, soNumber, request, idempotencyKey);
-            // 작업 이력 기록 — 멱등 replay(위 early-return)는 제외하고, 실승인 1회만 기록. best-effort.
-            salesActivityClient.record(SalesActivityAction.SO_APPROVE, soNumber);
-            return approved;
+            // 작업 이력(SO_APPROVE → HQ_ISSUE 순)은 doApprove 안에서 SHIPPED 커밋 직후 기록한다.
+            // 멱등 replay(위 early-return)는 doApprove를 타지 않아 실승인 1회만 기록된다. best-effort.
+            return doApprove(user, soNumber, request, idempotencyKey);
         } catch (RuntimeException e) {
             idempotencyService.abort(idempotencyKey);   // 실패 → IN_PROGRESS 제거(재시도 깨끗)
             throw e;
@@ -630,10 +629,12 @@ public class SalesOrderServiceImpl implements SalesOrderService {
             return response;
         });
 
-        // 5. 작업 이력 기록(본사 출고 처리) — 커밋 후 트랜잭션 밖, best-effort. 라인 N개면 N번 호출(설계서: 출고는 부품·수량 동반).
-        //    itemId는 Sales 라인에 보관하지 않아 null(설계서상 N) — itemSku·itemName 스냅샷만 검색용으로 넘긴다.
-        //    멱등 replay는 approveSalesOrder의 early-return으로 여기 도달하지 않아, 실승인 1회당 1세트만 기록된다.
-        //    SO_APPROVE(문서 승인 이벤트)는 호출부(approveSalesOrder)에서 별도로 1건 남긴다 — HQ_ISSUE는 물리 출고 이력.
+        // 5. 작업 이력 기록 — 커밋 후 트랜잭션 밖, best-effort. 멱등 replay는 approveSalesOrder의 early-return으로
+        //    여기 도달하지 않아 실승인 1회당 1세트만 기록된다. 실제 업무 순서(승인 → 본사 창고 출고)대로 기록한다:
+        //    (1) SO_APPROVE — 문서 승인 이벤트(수량 없음) 1건.
+        salesActivityClient.record(SalesActivityAction.SO_APPROVE, soNumber);
+        //    (2) HQ_ISSUE — 물리 출고 이력. 라인 N개면 N번 호출(설계서: 출고는 부품·수량 동반).
+        //        itemId는 Sales 라인에 보관하지 않아 null(설계서상 N) — itemSku·itemName 스냅샷만 검색용으로 넘긴다.
         for (ActivityItemLine line : plan.activityLines()) {
             salesActivityClient.recordItemMovement(
                     SalesActivityAction.HQ_ISSUE, soNumber,

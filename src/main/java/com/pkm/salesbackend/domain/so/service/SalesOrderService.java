@@ -71,10 +71,11 @@ public interface SalesOrderService {
     SalesOrderResponse deliverSalesOrder(String soNumber);
 
     /**
-     * 본사(HQ) 화면 발주 KPI 2종 집계. 본사(ADMIN·HQ_*)만 조회 가능.
-     * 전 지점 전역 집계 — 활성 발주 수(DRAFT·CANCELED·REJECTED 제외)와 승인 대기 수(REQUESTED).
+     * 본사(HQ) 화면 발주 KPI 3종 집계. 본사(ADMIN·HQ_*)만 조회 가능.
+     * warehouseCode 없음/공백·'ALL'(대소문자 무시)이면 전 지점 전역 집계, 특정 코드면 해당 창고(fromWarehouseCode) 한정 집계.
+     * 활성 발주 수(DRAFT·CANCELED·REJECTED 제외)·승인 대기 수(REQUESTED)·최근 7일 판매 거절 수(rejectedAt 기준).
      */
-    HqSalesOrderKpiResponse getHqKpis();
+    HqSalesOrderKpiResponse getHqKpis(String warehouseCode);
 
     /**
      * 지점(Branch) 화면 발주 KPI 3종 집계. 지점(BRANCH_*)과 ADMIN이 조회 가능하다.

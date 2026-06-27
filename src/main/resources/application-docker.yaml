@@ -36,6 +36,18 @@ spring:
 
 server:
   port: 8085                   # 팀 포트 표: Sales = 8085 (Dockerfile EXPOSE 8085와 일치)
+  # 데이터 보호(R8.3) — 프록시/게이트웨이 뒤에서 X-Forwarded-* 를 반영(HTTPS 인식 → HSTS 방출·스킴 일관).
+  forward-headers-strategy: framework
+
+# 민감정보 비노출(R8.3) — Actuator는 health만 웹 노출하고 상세는 숨긴다.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
 
 # 외부 도메인 — Item 서비스 base URL. ItemApiConfig(@Profile("!mock-item"))가 읽는다.
 # ${ENV:기본값} — 환경변수 ITEM_API_URL이 있으면 그 값, 없으면 뒤의 기본값(compose 네트워크 서비스명).

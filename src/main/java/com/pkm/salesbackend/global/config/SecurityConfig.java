@@ -5,10 +5,12 @@ import com.pkm.salesbackend.global.exception.ProblemDetailAuthEntryPoint;
 import jakarta.servlet.DispatcherType;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
@@ -36,6 +38,19 @@ public class SecurityConfig {
             .csrf(csrf -> csrf.disable())
             // 다운스트림은 무조건 stateless. 세션 만들지 않는다.
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            // 데이터 보호(R8.3) — 응답 보안 헤더를 명시 적용해 XSS·스니핑·클릭재킹·정보누출 방어를 감사 가능하게 한다.
+            //  · HSTS: TLS는 Gateway/ALB에서 종단하므로, server.forward-headers-strategy로 X-Forwarded-Proto를
+            //    인식한 보안 요청에만 브라우저가 HTTPS를 강제하도록 한다(평문 로컬에선 미방출 → 개발 무해).
+            //  · nosniff: 응답 콘텐츠 타입 추측(JSON을 HTML로 해석한 XSS) 차단.
+            //  · frameOptions DENY: iframe 임베드 차단(클릭재킹 방어). API·Swagger 모두 프레이밍 불필요.
+            //  · Referrer-Policy: 교차 출처로 URL(식별자 포함) 누출 방지.
+            .headers(headers -> headers
+                .httpStrictTransportSecurity(hsts -> hsts
+                    .includeSubDomains(true)
+                    .maxAgeInSeconds(31_536_000))   // 1년
+                .contentTypeOptions(Customizer.withDefaults())
+                .frameOptions(frame -> frame.deny())
+                .referrerPolicy(ref -> ref.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.SAME_ORIGIN)))
             .authorizeHttpRequests(auth -> auth
                 // §11(b)② ERROR 디스패치 permitAll — STATELESS 리소스 서버에선 /error 재디스패치 때 복원할
                 // 인증 컨텍스트가 없어, 이게 없으면 ProblemDetailErrorController(§11(b)①)에 닿기 전 401로 샌다.

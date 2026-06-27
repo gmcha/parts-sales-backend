@@ -11,7 +11,25 @@ import java.util.List;
 import java.util.Objects;
 
 @Entity
-@Table(name = "sales_order")
+@Table(
+    name = "sales_order",
+    // 조회 성능(R7.3) — 목록·대시보드·KPI의 실제 접근 패턴(필터 컬럼 + updatedAt 최신순 정렬)에 맞춘 복합 인덱스.
+    // 스키마는 Hibernate ddl-auto가 관리한다(local=create·prod=update가 인덱스 생성, base=validate는 인덱스 미검사).
+    // soNumber는 unique=true로 이미 단일 인덱스가 있어 상세 조회(findBySoNumber)는 별도 인덱스 불필요.
+    indexes = {
+        // 지점 스코프: 목록 검색(from_warehouse_code 한정 + updatedAt 범위·정렬), 지점 할 일(창고+상태),
+        // 지점 KPI(창고+상태) — 선행 컬럼 from_warehouse_code로 좁히고 status·updatedAt로 필터/정렬.
+        @Index(name = "idx_so_from_wh_status_updated", columnList = "from_warehouse_code, status, updated_at"),
+        // 본사 스코프: 본사 할 일(findByStatus + 최신순), 본사 KPI(countByStatus 계열) — status 등치 + updatedAt 정렬.
+        @Index(name = "idx_so_status_updated", columnList = "status, updated_at"),
+        // 본사 전체 목록: 창고·상태 필터 없이 updatedAt 범위 스캔 + 최신순 정렬만 하는 기본 조회 경로.
+        @Index(name = "idx_so_updated_at", columnList = "updated_at"),
+        // 본사 KPI: 최근 7일 판매 거절(status=REJECTED + rejected_at >= cutoff) 집계.
+        @Index(name = "idx_so_status_rejected_at", columnList = "status, rejected_at"),
+        // 지점 KPI: 최근 7일 입고(status=DELIVERED + received_at >= cutoff) 집계.
+        @Index(name = "idx_so_status_received_at", columnList = "status, received_at")
+    }
+)
 @Getter
 @Builder
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
